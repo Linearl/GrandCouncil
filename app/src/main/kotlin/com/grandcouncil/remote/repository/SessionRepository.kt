@@ -122,6 +122,7 @@ class SessionRepository {
         }
 
     /** 发送消息（state-changing，JSON Content-Type）。
+     *  serve 成功时只回 202、不带响应体——接口层声明成 Response<Unit> 就是为了这个（见 ReasonixApi.submit）。
      *  tl538a：非 2xx 显式转 failure（原形态 409 静默当成功→排队中假象）——
      *  VM onFailure 链路（移除乐观消息+restoreInput+error banner）随之接通。 */
     suspend fun submit(profile: ConnectionProfile, input: String): Result<Unit> =
@@ -158,7 +159,7 @@ class SessionRepository {
     suspend fun effortCommand(profile: ConnectionProfile, level: String): Int? =
         withContext(Dispatchers.IO) {
             val resp = runCatching {
-                HttpClientFactory.createApi(profile).submitRaw(
+                HttpClientFactory.createApi(profile).submit(
                     buildJsonObject { put("input", JsonPrimitive("/effort $level")) },
                 )
             }

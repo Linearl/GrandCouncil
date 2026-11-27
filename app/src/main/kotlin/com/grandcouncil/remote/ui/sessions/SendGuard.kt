@@ -185,6 +185,22 @@ fun loadFailureText(rawError: String): String =
         "对话没有加载出来。请检查电脑上的 Reasonix 是否还在运行、网络是否连通，然后点「重试」"
     }
 
+private val TIMEOUT_WORD = Regex("timeout|timed out", RegexOption.IGNORE_CASE)
+
+/**
+ * 点开一个「电脑上还没运行」的项目、请求失败时给用户看的说法（纯函数）。
+ *
+ * 网关对已停止的项目是按需启动的：点开时的第一个请求要等实例在电脑上冷启动，所以最常见的失败是
+ * 没能在 45 秒内就绪（45 = SessionRepository.listSessionsForProject 的超时）。超时按「还在启动」说，
+ * 其余按「没启动起来」说；都不透出状态码和异常原文。
+ */
+fun projectStartFailureText(rawError: String?): String =
+    if (TIMEOUT_WORD.containsMatchIn(rawError.orEmpty())) {
+        "电脑上启动这个项目超过 45 秒还没有就绪。稍等一会儿再点开一次"
+    } else {
+        "这个项目在电脑上没有启动起来。稍后再点开试一次；如果一直这样，请在电脑上的 Reasonix 里打开这个项目"
+    }
+
 /** [sendOutcome] 的结果：新的界面状态 + 请求是否被服务端接受 */
 class SendOutcome(val state: SessionDetailUiState, val accepted: Boolean)
 

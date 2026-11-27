@@ -42,6 +42,16 @@ data class AggregatedSession(
     val projectId: String? = null,
 )
 
+/**
+ * 对这个会话发请求时该用的连接配置（纯函数，JVM 可测）。
+ *
+ * 会话带项目 id（网关模式下按项目列出来的会话）时，要补上 `/p/<projectId>/` 前缀；没有项目 id 时就是连接本身。
+ * 按会话发起的请求都必须用它。原先删除会话直接拿连接本身去请求，打到了网关根，被 404 拒绝——
+ * 从手机上删不掉任何会话（20261127 模拟器实测，代理日志里是 `POST /delete-session` 而不是带前缀的路径）。
+ */
+fun AggregatedSession.scopedProfile(): ConnectionProfile =
+    if (projectId.isNullOrBlank()) profile else profile.copy(projectId = projectId)
+
 /** 会话列表状态（聚合视图：多连接会话合并 + 设备筛选） */
 data class SessionListUiState(
     val profiles: List<ConnectionProfile> = emptyList(),
@@ -54,9 +64,10 @@ data class SessionListUiState(
     /** zcode 20261125 新发现②：展开拉取期间的 loading key 集合（"profileId:projectId"），
      *  Set 而非单值——多项目并发拉取互不覆盖（A 加载中点 B，两者的标记共存） */
     val sessionsLoading: Set<String> = emptySet(),
-    /** D9：因「实例未运行」而没有发请求就展开的项目 key 集合。UI 据此在展开区显示「未运行」说明。
-     *  手动刷新（forceReload）时清空——重新拿到 /manifest 后状态可能已变 */
-    val notRunningExpanded: Set<String> = emptySet(),
+    /** 点开时项目在电脑上还没运行、请求已发出、正在等它启动的项目 key 集合（"profileId:projectId"）。
+     *  网关对已停止的项目是按需启动的，所以这里照常发请求——界面据此把这段等待解释成「正在请电脑启动」。
+     *  加载成功或失败后移除；手动刷新（forceReload）时清空 */
+    val startingProjects: Set<String> = emptySet(),
     /** 当前展开的项目（懒加载目标）："profileId:projectId"，null=未展开 */
     val expandedProject: String? = null,
     /** profileId → 会话列表（兼容旧 view；保留用于已加载数据） */
@@ -342,7 +353,7 @@ class SessionListViewModel(
     /** 删除会话（serve POST /delete-session，name 即 session.id）→ 刷新；持有中 409 提示 */
     fun deleteSession(item: AggregatedSession) {
         viewModelScope.launch {
-            repository.deleteSession(item.profile, item.session.id)
+            repository.deleteSession(item.scopedProfile(), item.session.id)
                 .onSuccess { refresh() }
                 .onFailure { e ->
                     val msg = e.message ?: ""
@@ -378,7 +389,7 @@ class SessionListViewModel(
             projectsByProfile = emptyMap(),
             expandedProject = null,
             projectErrors = emptyMap(),
-            notRunningExpanded = emptySet(),
+            startingProjects = emptySet(),
         )
         refresh(showSpinner = true)
         // 任务 537：搜索中手动刷新后搜索数据面被清空，重新补拉避免误显「无匹配会话」
@@ -448,22 +459,18 @@ class SessionListViewModel(
             _uiState.value = _uiState.value.copy(expandedProject = key)
             return
         }
-        // D9（20261127）：实例未运行且没有缓存会话 → 不发请求，只展开。
-        // 服务端在实例 stopped 时对 /sessions 不返回，会挂到 45s 超时才报错；而 /manifest
-        // 已经带了 state，没必要发这个注定失败的请求。判断放在这里（所有「点开项目」
-        // 路径的汇聚点），搜索结果里点项目也走这里，不会漏。
-        // 已经有缓存的不拦——缓存里的历史会话照常可见。
-        if (isProjectNotRunning(profileId, projectId)) {
-            _uiState.value = _uiState.value.copy(
-                expandedProject = key,
-                notRunningExpanded = _uiState.value.notRunningExpanded + key,
-            )
-            return
-        }
+        // D9（20261127 修订）：实例未运行时也照常发请求。网关对已停止的项目是按需启动的——
+        // 这个请求会让电脑先把实例拉起来再应答（internal/servepool/gateway.go handleProxy →
+        // Manager.Open），第一个请求要等冷启动，通常半分钟左右。早先的写法是「未运行就不发请求」，
+        // 结果手机上再没有别的途径能启动一个已停止的项目，等于砍掉了一项能力，已改回。
+        // 这里只记下「发请求时项目还没运行」，让展开区把这段等待解释清楚（Screen 的 startingProjects）。
+        // 判断放在这里（所有「点开项目」路径的汇聚点），搜索结果里点项目也走这里，不会漏。
+        val starting = isProjectNotRunning(profileId, projectId)
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(
                 expandedProject = key,
                 sessionsLoading = _uiState.value.sessionsLoading + key,
+                startingProjects = if (starting) _uiState.value.startingProjects + key else _uiState.value.startingProjects,
             )
             repository.listSessionsForProject(profile, projectId)
                 .onSuccess { sessions ->
@@ -471,21 +478,25 @@ class SessionListViewModel(
                         sessionsByProject = _uiState.value.sessionsByProject + (key to sessions),
                         projectErrors = _uiState.value.projectErrors - key,
                         sessionsLoading = _uiState.value.sessionsLoading - key,
+                        startingProjects = _uiState.value.startingProjects - key,
                     )
                 }
                 .onFailure { e ->
-                    // 失败 ≠ 无会话：记录到 projectErrors，UI 区分显示「加载失败」与「暂无会话」
+                    // 失败 ≠ 无会话：记录到 projectErrors，UI 区分显示「加载失败」与「暂无会话」。
+                    // 等电脑启动时失败：多半是冷启动没能在 45 秒内就绪，按这个情形给说法，不透出异常原文。
                     _uiState.value = _uiState.value.copy(
-                        projectErrors = _uiState.value.projectErrors + (key to (e.message ?: "加载会话失败")),
+                        projectErrors = _uiState.value.projectErrors +
+                            (key to if (starting) projectStartFailureText(e.message) else (e.message ?: "加载会话失败")),
                         sessionsLoading = _uiState.value.sessionsLoading - key,
+                        startingProjects = _uiState.value.startingProjects - key,
                     )
                 }
         }
     }
 
     /**
-     * 该项目是否「实例未运行且没有缓存的会话」。
-     * 只认 /manifest 明确给出的 stopped；state 缺失或取值未知时不拦（宁可发请求，也不误拦）。
+     * 该项目此刻是否「实例未运行」。只认 /manifest 明确给出的 stopped；
+     * state 缺失或取值未知时按运行中处理（这时请求照常发，只是等待时不显示「正在请电脑启动」）。
      */
     private fun isProjectNotRunning(profileId: String, projectId: String): Boolean {
         val project = _uiState.value.projectsByProfile[profileId]

@@ -50,30 +50,32 @@ interface ReasonixApi {
     /**
      * POST /new — 新建会话（204 无 body；空 body 确保 application/json Content-Type，serve CSRF 守卫要求）。
      * 任务 540 路线 B：响应头 X-Reasonix-Session-Path 携带新会话文件路径，
-     * 供创建后定位导航（走 Response 拿头，同 /effort 的 submitRaw 模式）。
+     * 供创建后定位导航（走 Response 拿头，同 /submit 的 Response 模式）。
      */
     @POST("new")
     suspend fun newSession(@Body body: JsonObject = JsonObject(emptyMap())): retrofit2.Response<Unit>
 
-    /** POST /delete-session — 删除会话（M2，需确认弹窗） */
+    /** POST /delete-session — 删除会话（M2，需确认弹窗）。serve 成功时回 204，不带响应体 */
     @POST("delete-session")
-    suspend fun deleteSession(@Body body: JsonObject): JsonObject
+    suspend fun deleteSession(@Body body: JsonObject): Unit
 
     // ---- 对话 ----
 
-    /** POST /submit — 发送消息（M2，state-changing 必须 JSON Content-Type）。
-     *  tl538a：返回 Response 显式判非 2xx——409 等业务拒绝不得被当成功吞掉
-     *  （原 JsonObject 形态下 409 被静默，UI 排队中假象）。 */
+    /**
+     * POST /submit — 发送消息（state-changing，JSON Content-Type）。
+     *
+     * 声明成 Response<Unit> 是契约的一部分，不要改回 JsonObject：serve 成功时只写状态码、不写响应体
+     * （普通消息 202，/model /effort 等斜杠命令 204）。Retrofit 对 Unit 不经过 JSON 转换器；
+     * 声明成 JsonObject 会把空响应体当 JSON 解析而抛异常——成功也变成失败（ServeResponseContractTest 有反例）。
+     * tl538a：返回 Response 显式判非 2xx——409 等业务拒绝不得被当成功吞掉
+     * （原 JsonObject 形态下 409 被静默，UI 排队中假象）。
+     */
     @POST("submit")
-    suspend fun submit(@Body body: JsonObject): retrofit2.Response<JsonObject>
+    suspend fun submit(@Body body: JsonObject): retrofit2.Response<Unit>
 
-    /** POST /submit — 原始响应（用于 /effort 斜杠命令：204 无 body 需走 Response 拿状态码） */
-    @POST("submit")
-    suspend fun submitRaw(@Body body: JsonObject): retrofit2.Response<Unit>
-
-    /** POST /cancel — 取消当前（M2） */
+    /** POST /cancel — 取消当前回合（serve 成功时回 204，不带响应体） */
     @POST("cancel")
-    suspend fun cancel(@Body body: JsonObject = JsonObject(emptyMap())): JsonObject
+    suspend fun cancel(@Body body: JsonObject = JsonObject(emptyMap())): Unit
 
     /** GET /history — 当前绑定会话的对话历史（只读；切换会话用 /resume） */
     @GET("history")
@@ -98,17 +100,19 @@ interface ReasonixApi {
 
     // ---- 审批 ----
 
+    // 下面三个接口 serve 成功时都回 204、不带响应体，所以声明成 Unit（同 /submit 的说明）。
+
     /** POST /approve — 审批通过（M2） */
     @POST("approve")
-    suspend fun approve(@Body body: JsonObject): JsonObject
+    suspend fun approve(@Body body: JsonObject): Unit
 
     /** POST /answer — 回答审批问题（M2） */
     @POST("answer")
-    suspend fun answer(@Body body: JsonObject): JsonObject
+    suspend fun answer(@Body body: JsonObject): Unit
 
     /** POST /bypass — 绕过审批（M2） */
     @POST("bypass")
-    suspend fun bypass(@Body body: JsonObject): JsonObject
+    suspend fun bypass(@Body body: JsonObject): Unit
 
     // ---- 历史操作（M3：rewind/fork/compact/summarize/checkpoints/branches） ----
     // ---- Goal/Todo（M3：goal/todos） ----

@@ -252,3 +252,35 @@ class LoadFailureTextTest {
         assertFalse(t.contains("正在使用"))
     }
 }
+
+/** 点开一个电脑上还没运行的项目、请求失败时的说法（projectStartFailureText） */
+class ProjectStartFailureTextTest {
+
+    @Test
+    fun `超时——说明是电脑上启动没能在 45 秒内完成，并指引再点开一次`() {
+        for (raw in listOf("timeout", "java.net.SocketTimeoutException: timeout", "timed out")) {
+            val t = projectStartFailureText(raw)
+            assertTrue("应提到 45 秒: $t", t.contains("45"))
+            assertTrue("应说明是在等电脑上启动: $t", t.contains("启动"))
+            assertTrue("应指引再点开一次: $t", t.contains("再点开一次"))
+        }
+    }
+
+    @Test
+    fun `其它失败与空描述——按没启动起来处理并给出下一步`() {
+        for (raw in listOf("HTTP 503 Service Unavailable", "Failed to connect to /127.0.0.1:18789", "", null)) {
+            val t = projectStartFailureText(raw)
+            assertTrue("应说明没启动起来: $t", t.contains("没有启动起来"))
+            assertTrue("应给出下一步: $t", t.contains("再点开") && t.contains("Reasonix"))
+        }
+    }
+
+    @Test
+    fun `不向用户透出状态码与英文原文`() {
+        for (raw in listOf("timeout", "HTTP 503 Service Unavailable", "Failed to connect to /127.0.0.1:18789")) {
+            val t = projectStartFailureText(raw)
+            assertFalse("不该出现 HTTP: $t", t.contains("HTTP"))
+            assertFalse("不该出现英文原文: $t", Regex("[A-Za-z]{3,}").containsMatchIn(t.replace("Reasonix", "")))
+        }
+    }
+}

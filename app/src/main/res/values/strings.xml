@@ -19,9 +19,9 @@
     <string name="sessions_loading">加载中…</string>
     <string name="sessions_held_other">被其他进程占用（只读）</string>
     <string name="sessions_held_me">本 serve 持有</string>
-    <!-- D9：电脑端该项目未运行时，行上的标记与展开后的说明 -->
+    <!-- D9：电脑端该项目未运行时，行上的标记；点开后等电脑把它启动起来期间的说明 -->
     <string name="sessions_project_not_running">未运行</string>
-    <string name="sessions_project_not_running_hint">这个项目没有在电脑上运行，所以看不到它的会话。在电脑上的 Reasonix 里打开这个项目后，下拉刷新再来看。</string>
+    <string name="sessions_project_starting_hint">这个项目还没有在电脑上运行。正在请电脑启动它，通常要半分钟左右，请稍候…</string>
 
     <!-- 连接管理 -->
     <string name="connections_title">远端连接</string>

@@ -751,11 +751,10 @@ private fun DeviceProjectList(
                     groupProjects.forEach { project ->
                         val key = "${profile.id}:${project.id}"
                         val expanded = state.expandedProject == key
-                        // D9（20261127）：实例 stopped 时服务端对 /sessions 的请求不返回，会一直挂到
-                        // 45s 超时（实测 16/16）。/manifest 已经带了 state，所以在行上标出「未运行」。
-                        // 是否因此跳过请求由 ViewModel.loadProjectSessions 统一判断（单一入口）；
-                        // 这里只用它的结果：state.notRunningExpanded 里有这个 key = 没发请求就展开了。
-                        // 已经加载过会话的（比如之前运行时展开过）不算未运行——缓存的历史会话照常可见。
+                        // D9（20261127）：/manifest 带了项目的 state，实例 stopped 时在行上标出「未运行」。
+                        // 点开时请求照常发——网关会先把实例启动起来再应答，要等半分钟左右；等待期间
+                        // 展开区显示「正在请电脑启动」而不是干等（见下方 startingProjects 分支）。
+                        // 已经加载过会话的（比如之前运行时展开过）不标——缓存的历史会话照常可见。
                         val cachedSessions = state.sessionsByProject[key]
                         val notRunningMark = project.state == ProjectEntryDto.STATE_STOPPED && cachedSessions == null
                         item(key = "project-${key}") {
@@ -799,21 +798,22 @@ private fun DeviceProjectList(
                             val keySessions = cachedSessions.orEmpty()
                             val loadError = projectErrors[key]
                             val isLoading = key in state.sessionsLoading
-                            if (key in state.notRunningExpanded) {
-                                item(key = "sess-stopped-${key}") {
-                                    Text(
-                                        stringResource(R.string.sessions_project_not_running_hint),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
-                                    )
-                                }
-                            } else if (loadError != null) {
+                            if (loadError != null) {
                                 item(key = "sess-error-${key}") {
                                     Text(
                                         "⚠ 加载会话失败：$loadError",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+                                    )
+                                }
+                            } else if (isLoading && key in state.startingProjects) {
+                                // 点开时项目还没运行：这个请求是在等电脑把它启动起来，把这段等待说清楚
+                                item(key = "sess-starting-${key}") {
+                                    Text(
+                                        stringResource(R.string.sessions_project_starting_hint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
                                     )
                                 }
