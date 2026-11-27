@@ -24,6 +24,56 @@ class ConnectionProfileTest {
         )
     }
 
+    // ---- tl1539：无 scheme 的手填地址补 scheme 的规则（裸公网域名 → https，其余 → http）
+
+    @Test
+    fun `裸 tunnel 域名补 https`() {
+        assertEquals("https://abc-xyz.trycloudflare.com/", profile("abc-xyz.trycloudflare.com").normalizedBaseUrl())
+        assertEquals("https://abc-xyz.trycloudflare.com/", profile("https://abc-xyz.trycloudflare.com").normalizedBaseUrl())
+        assertEquals("https://tunnel.example.com/", profile("tunnel.example.com/").normalizedBaseUrl())
+    }
+
+    @Test
+    fun `裸 IP 与带端口的内网写法保持 http 不回退`() {
+        assertEquals("http://10.0.2.2:18998/", profile("10.0.2.2:18998").normalizedBaseUrl())
+        assertEquals("http://10.0.2.2:18998/", profile("http://10.0.2.2:18998").normalizedBaseUrl())
+        assertEquals("http://mypc:18789/", profile("mypc:18789").normalizedBaseUrl())
+    }
+
+    @Test
+    fun `localhost 与 local 域名保持 http`() {
+        assertEquals("http://localhost/", profile("localhost").normalizedBaseUrl())
+        assertEquals("http://mypc.local/", profile("mypc.local").normalizedBaseUrl())
+    }
+
+    @Test
+    fun `带路径的裸 tunnel 域名补 https 且路径保留`() {
+        assertEquals("https://host.example.com/serve/", profile("host.example.com/serve").normalizedBaseUrl())
+    }
+
+    @Test
+    fun `两段内网样式的裸域名保持 http（规则的边界）`() {
+        assertEquals("http://host.example/serve/", profile("host.example/serve").normalizedBaseUrl())
+    }
+
+    // ---- tl1539：保存时归一化 scheme（normalizeScheme——只补 scheme，不动尾斜杠与前缀）
+
+    @Test
+    fun `normalizeScheme——裸 tunnel 域名补 https 其余补 http`() {
+        assertEquals("https://abc-xyz.trycloudflare.com", ConnectionProfile.normalizeScheme("abc-xyz.trycloudflare.com"))
+        assertEquals("https://abc-xyz.trycloudflare.com", ConnectionProfile.normalizeScheme(" abc-xyz.trycloudflare.com "))
+        assertEquals("http://10.0.2.2:18998", ConnectionProfile.normalizeScheme("10.0.2.2:18998"))
+        assertEquals("http://localhost", ConnectionProfile.normalizeScheme("localhost"))
+    }
+
+    @Test
+    fun `normalizeScheme——已有 scheme 原样保留`() {
+        assertEquals("http://a:1", ConnectionProfile.normalizeScheme("http://a:1"))
+        assertEquals("https://t.example.com", ConnectionProfile.normalizeScheme("https://t.example.com"))
+        assertEquals("", ConnectionProfile.normalizeScheme(""))
+    }
+
+
     @Test
     fun `host 大小写不改变身份`() {
         assertEquals(

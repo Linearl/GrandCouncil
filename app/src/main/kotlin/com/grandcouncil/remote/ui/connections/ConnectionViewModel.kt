@@ -58,8 +58,13 @@ class ConnectionViewModel(
     }
 
     fun saveProfile(profile: ConnectionProfile) {
-        // 任务 542：按 URL 身份键合并——同一 serve 更新原条目（保留原 id），不再新增重复设备
-        val updated = ConnectionProfile.mergeByIdentity(_uiState.value.profiles, profile)
+        // 任务 542：按 URL 身份键合并——同一 serve 更新原条目（保留原 id），不再新增重复设备。
+        // tl1539：保存时归一化 scheme（裸公网域名 → https）——连接卡、身份键、请求三方看到同一个 URL；
+        // 只在请求时归一化的话，卡片上永远是手填原值，用户无法确认连接会走 https。
+        val updated = ConnectionProfile.mergeByIdentity(
+            _uiState.value.profiles,
+            profile.copy(baseUrl = ConnectionProfile.normalizeScheme(profile.baseUrl)),
+        )
         viewModelScope.launch {
             connectionStore.save(updated)
             closeEditor()
@@ -69,17 +74,19 @@ class ConnectionViewModel(
     /** C3 保存前必测：自动跑完整诊断，全部通过才保存；失败阻止保存并给出失败原因 */
     fun saveWithTest(profile: ConnectionProfile) {
         if (_uiState.value.saving) return
+        // tl1539：scheme 归一化放在测试之前——测的就是归一化后的 URL，和连接卡展示一致
+        val normalized = profile.copy(baseUrl = ConnectionProfile.normalizeScheme(profile.baseUrl))
         _uiState.value = _uiState.value.copy(saving = true, editorError = null)
         viewModelScope.launch {
             val results = mutableListOf<ConnectionTester.TestResult>()
-            tester.test(profile) { results += it }
+            tester.test(normalized) { results += it }
             val ok = results.isNotEmpty() && results.all { it.success }
             if (ok) {
                 // 任务 542：按 URL 身份键合并（同 saveProfile）
-                val updated = ConnectionProfile.mergeByIdentity(_uiState.value.profiles, profile)
+                val updated = ConnectionProfile.mergeByIdentity(_uiState.value.profiles, normalized)
                 connectionStore.save(updated)
                 // GC-20：保存成功记最近链接（供新建表单快捷复用）
-                connectionStore.recordRecent(profile.baseUrl)
+                connectionStore.recordRecent(normalized.baseUrl)
                 _uiState.value = _uiState.value.copy(saving = false)
                 closeEditor()
             } else {

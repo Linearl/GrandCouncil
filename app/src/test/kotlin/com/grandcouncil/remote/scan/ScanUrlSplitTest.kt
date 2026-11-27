@@ -54,4 +54,21 @@ class ScanUrlSplitTest {
         assertEquals("https://host/", base)
         assertEquals("tk", token)
     }
+
+    // ---- tl1539 桌面侧出码形态（LocalServerPage.buildServeConnectURLFromBase：encodeURIComponent 一次）与本解析的契约
+
+    @Test
+    fun `桌面出码形态——encodeURIComponent 编码过的特殊字符要还原`() {
+        // encodeURIComponent("a+b=c") = "a%2Bb%3D"；解析端必须 decode 回原值
+        val (base, token) = splitScannedUrl("https://tunnel.example.com?token=a%2Bb%3Dc")
+        assertEquals("https://tunnel.example.com", base)
+        assertEquals("a+b=c", token)
+    }
+
+    @Test
+    fun `桌面出码形态——64hex token 编解码前后不变`() {
+        val hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val (_, token) = splitScannedUrl("https://abc-xyz.trycloudflare.com?token=$hex")
+        assertEquals(hex, token)
+    }
 }

@@ -30,7 +30,12 @@ data class ConnectionProfile(
     // TODO(M2)：自签名 TLS 开关——需自定义 TrustManager（穿透域名证书可选）
     val allowSelfSignedTls: Boolean = false,
 ) {
-    /** 规范化 baseUrl：补 scheme、确保以 / 结尾（Retrofit 要求） */
+    /** 规范化 baseUrl：补 scheme、确保以斜杠结尾（Retrofit 要求）。
+     *  补 scheme 的规则（tl1539）：无 scheme 的输入里，「公网域名」形态
+     *  （host 含字母、无端口、非 localhost 或 local 后缀、至少两段）按 tunnel 域名补 https；
+     *  Cloudflare tunnel、ngrok 一类只收 https，补成 http 会直接失败；
+     *  其余（裸 IP、host 加端口的内网写法、单段主机名）保持 http（LAN 直连习惯，不回退）。
+     *  桌面端「复制连接、扫码」产出的 URL 自带 scheme，不走这条分支。 */
     fun normalizedBaseUrl(): String {
         var url = baseUrl.trim()
         if (!projectId.isNullOrBlank()) {
@@ -38,17 +43,15 @@ data class ConnectionProfile(
             url = url.trimEnd('/') + prefix + "/"
         }
         if (url.isEmpty()) return url
-        if (!url.startsWith("http://") && !url.startsWith("https://")) {
-            url = "http://$url"
-        }
+        url = normalizeScheme(url)
         if (!url.endsWith("/")) url = "$url/"
         return url
     }
 
     /**
      * 连接身份键（任务 542）：baseUrl 归一化后的比较键——同一 serve 只算一台设备。
-     * 规则：scheme/host 小写、去尾斜杠与路径、默认端口省略（http:80 / https:443）、
-     * 保留 scheme 语义（http ≠ https）。projectId 不参与（运行时注入的路由前缀）。
+     * 规则：scheme 与 host 小写、去尾斜杠与路径、默认端口省略、
+     * 保留 scheme 语义（http 不等于 https）。projectId 不参与（运行时注入的路由前缀）。
      */
     fun identityKey(): String {
         var url = baseUrl.trim()
@@ -60,7 +63,7 @@ data class ConnectionProfile(
             url.startsWith("https://") -> { scheme = "https"; rest = url.removePrefix("https://") }
             else -> { scheme = "http"; rest = url }
         }
-        // 去尾斜杠与路径（设备身份只看 host:port；/p/<id> 前缀是运行时拼接的）
+        // 去尾斜杠与路径（设备身份只看 host 和端口；/p 前缀是运行时拼接的）
         var hostPort = rest.trimEnd('/').substringBefore('/')
         val host: String
         var port: String? = null
@@ -79,6 +82,32 @@ data class ConnectionProfile(
 
     companion object {
         fun newId(): String = "conn-${java.util.UUID.randomUUID()}"
+
+        /**
+         * tl1539：补 scheme（只补 scheme，不动尾斜杠与 /p 前缀——后者由 [normalizedBaseUrl] 在请求时拼）。
+         * 无 scheme 的输入里，「公网域名」形态（host 含字母、无端口、非 localhost 且非 local 后缀、
+         * 至少两段域名）按 tunnel 域名补 https；其余补 http。
+         * 保存时归一化：连接卡展示、身份键、请求三方看到同一个 URL——只归一化在请求时的话，
+         * 卡片上永远是用户手填的原值，用户无法确认连接会走 https。
+         */
+        internal fun normalizeScheme(url: String): String {
+            val u = url.trim()
+            if (u.isEmpty() || u.startsWith("http://") || u.startsWith("https://")) return u
+            return if (looksLikeTunnelHost(u)) "https://$u" else "http://$u"
+        }
+
+        /**
+         * tl1539：无 scheme 的输入里，什么样算「tunnel 公网域名」（补 https）？
+         * host 含字母（排除裸 IP）、不带端口（排除 host 加端口的写法）、
+         * 非 localhost 且非 local 后缀（局域网语义）、至少两段域名。
+         * 桌面端「复制连接、扫码」产出的 URL 自带 scheme，不走这条启发式。
+         */
+        internal fun looksLikeTunnelHost(url: String): Boolean {
+            val host = url.substringBefore('/').substringBefore(':')
+            if (host.isEmpty() || !host.any { it.isLetter() }) return false
+            if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return false
+            return host.count { it == '.' } >= 2
+        }
 
         /** 按身份键去重（任务 542）：同一 serve 只保留最早创建的一条。 */
         fun dedupeByIdentity(profiles: List<ConnectionProfile>): List<ConnectionProfile> {
