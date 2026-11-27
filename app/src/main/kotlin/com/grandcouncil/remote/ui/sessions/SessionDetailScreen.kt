@@ -7,6 +7,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -101,6 +104,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalFocusManager
@@ -131,6 +135,7 @@ import com.grandcouncil.remote.ui.components.ReasoningProcessStep
 import com.grandcouncil.remote.ui.components.ToolProcessStep
 import com.grandcouncil.remote.ui.components.MessageTts
 import com.grandcouncil.remote.ui.export.SessionExporter
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.grandcouncil.remote.repository.SessionRepository
 import com.grandcouncil.remote.ui.theme.ReasonixColors
@@ -186,6 +191,23 @@ fun SessionDetailScreen(
     // 当前是否只能查看（本机未持有会话）。以页面内的实时结果为准：在本页刚接管成功就不再只读。
     // 原先各处直接读 session.heldBy——那是进页面时的快照，接管成功后不会变（20261127 实测）。
     val readOnly = session != null && !isHeldLocally(session.heldBy, state.acquiredHere, state.ownershipReleased)
+    // 本机持有（含在本页刚接管成功）。
+    val heldByMe = session != null && !readOnly
+    // 「已在手机上使用 / 交还给电脑」卡片不常驻画面中央（用户 20261127 定）：常挂在中央容易误触，
+    // 所以先在中央显示约 3 秒，然后收拢成右上角（顶栏）的小图标；点图标回到中央，再点一下收起。
+    // 规则见 heldCardCollapsed；只有「本机持有」这一态收拢，「获取所有权」「只读」两张卡片是未持有时的主要入口。
+    var cardCollapsed by remember { mutableStateOf(false) }
+    LaunchedEffect(heldByMe) {
+        if (!heldByMe) {
+            cardCollapsed = false
+        } else {
+            cardCollapsed = heldCardCollapsed(cardCollapsed, HeldCardEvent.HELD)
+            delay(HELD_CARD_AUTO_COLLAPSE_MS)
+            cardCollapsed = heldCardCollapsed(cardCollapsed, HeldCardEvent.AUTO_COLLAPSE)
+        }
+    }
+    val handbackIconDescription =
+        if (cardCollapsed) "已在手机上使用，点开可交还给电脑" else "收起「交还给电脑」"
     // 正在等待电脑前的用户确认接管
     val waitingDesktopConfirm = state.takingOverNotice && state.takingOver
     // 点击消息区空白收起软键盘
@@ -282,13 +304,25 @@ fun SessionDetailScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(end = 8.dp),
                         )
-                    } else if (session != null && !state.ownershipReleased) {
-                        // 本机持有：提供显式交还入口。
-                        TextButton(
-                            onClick = { viewModel.releaseOwnership() },
+                    } else if (heldByMe) {
+                        // 本机持有：交还入口收拢在这里（顶栏右上角的小图标），点开才在画面中央显示卡片
+                        IconButton(
+                            onClick = { cardCollapsed = heldCardCollapsed(cardCollapsed, HeldCardEvent.ICON_TAPPED) },
                             enabled = !state.releasingOwnership,
+                            modifier = Modifier.semantics { contentDescription = handbackIconDescription },
                         ) {
-                            Text(if (state.releasingOwnership) "交还中…" else "交还给电脑")
+                            Box(
+                                Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (cardCollapsed) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.primary,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("📱", style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
                     // 右上角「新建对话」（对标 rikkahub New Message）：进入空白新会话草稿
@@ -638,56 +672,66 @@ fun SessionDetailScreen(
                         // 20261127 只改了判断依据：原先是「非已释放就显示」并读进页面时的会话快照，
                         // 接管成功后快照不变，卡片内容和输入框都不会变（实测）。现在「是否已持有」
                         // 用页面内的实时结果（readOnly）。
-                        // 卡片本身的去留、整卡可点是否保留，属于设计调整（见问题文档 1b），这里不动。
+                        // 卡片本身整卡可点是否保留，属于设计调整（见问题文档 1b），这里不动。
+                        // 卡片的收拢状态（cardCollapsed）与小图标都在顶栏，定义见 readOnly 附近。
                         if (!state.ownershipReleased && session != null) {
-                            val isHeldByMe = !readOnly
+                            val isHeldByMe = heldByMe
                             val isOther = !isHeldByMe && session.heldBy == HeldBy.OTHER && !state.acquiredHere
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Card(
-                                    onClick = {
-                                        if (isHeldByMe) viewModel.releaseOwnership()
-                                        else viewModel.takeover()
-                                    },
-                                    modifier = Modifier.padding(24.dp),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    ),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+                                // 用全限定名：外层是 Column，不限定的话会解析到 ColumnScope 的同名扩展而编译不过
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = !isHeldByMe || !cardCollapsed,
+                                    enter = fadeIn(animationSpec = tween(160)) +
+                                        scaleIn(initialScale = 0.92f, animationSpec = tween(160)),
+                                    exit = fadeOut(animationSpec = tween(120)) +
+                                        scaleOut(targetScale = 0.92f, animationSpec = tween(120)),
                                 ) {
-                                    Column(
-                                        Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    Card(
+                                        onClick = {
+                                            if (isHeldByMe) viewModel.releaseOwnership()
+                                            else viewModel.takeover()
+                                        },
+                                        modifier = Modifier.padding(24.dp),
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        ),
+                                        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
                                     ) {
-                                        Text(
-                                            if (isOther) "🔒 只读查看（电脑端使用中）"
-                                            else if (isHeldByMe) "✓ 已在手机上使用"
-                                            else "🔓 空闲会话",
-                                            style = MaterialTheme.typography.titleSmall,
-                                        )
-                                        Text(
-                                            if (isOther) "电脑端正在使用这个会话。点下方按钮，并在电脑上点「允许」后即可在手机上输入"
-                                            else if (isHeldByMe) "点按钮可交还给电脑端"
-                                            else "这个会话现在没人使用。点下方按钮后即可在手机上输入",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(top = 4.dp),
-                                        )
-                                        Spacer(Modifier.height(12.dp))
-                                        Button(
-                                            onClick = {
-                                                if (isHeldByMe) viewModel.releaseOwnership()
-                                                else viewModel.takeover()
-                                            },
-                                            enabled = !state.takingOver && !state.releasingOwnership,
+                                        Column(
+                                            Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
                                         ) {
                                             Text(
-                                                when {
-                                                    state.takingOver -> "正在等待电脑确认…"
-                                                    state.releasingOwnership -> "交还中…"
-                                                    isHeldByMe -> "交还给电脑"
-                                                    else -> "获取所有权"
-                                                },
+                                                if (isOther) "🔒 只读查看（电脑端使用中）"
+                                                else if (isHeldByMe) "✓ 已在手机上使用"
+                                                else "🔓 空闲会话",
+                                                style = MaterialTheme.typography.titleSmall,
                                             )
+                                            Text(
+                                                if (isOther) "电脑端正在使用这个会话。点下方按钮，并在电脑上点「允许」后即可在手机上输入"
+                                                else if (isHeldByMe) "点按钮可交还给电脑端"
+                                                else "这个会话现在没人使用。点下方按钮后即可在手机上输入",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(top = 4.dp),
+                                            )
+                                            Spacer(Modifier.height(12.dp))
+                                            Button(
+                                                onClick = {
+                                                    if (isHeldByMe) viewModel.releaseOwnership()
+                                                    else viewModel.takeover()
+                                                },
+                                                enabled = !state.takingOver && !state.releasingOwnership,
+                                            ) {
+                                                Text(
+                                                    when {
+                                                        state.takingOver -> "正在等待电脑确认…"
+                                                        state.releasingOwnership -> "交还中…"
+                                                        isHeldByMe -> "交还给电脑"
+                                                        else -> "获取所有权"
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
                                 }

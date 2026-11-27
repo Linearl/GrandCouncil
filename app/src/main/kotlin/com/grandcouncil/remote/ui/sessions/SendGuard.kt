@@ -201,6 +201,37 @@ fun projectStartFailureText(rawError: String?): String =
         "这个项目在电脑上没有启动起来。稍后再点开试一次；如果一直这样，请在电脑上的 Reasonix 里打开这个项目"
     }
 
+/** 「已在手机上使用」卡片在画面中央停留多久后收拢 */
+const val HELD_CARD_AUTO_COLLAPSE_MS = 3_000L
+
+/** 「已在手机上使用」卡片收拢规则的输入（见 [heldCardCollapsed]） */
+enum class HeldCardEvent {
+    /** 刚变成「本机持有」：进页面时已持有，或在页面里接管成功 */
+    HELD,
+
+    /** 在画面中央显示满了 [HELD_CARD_AUTO_COLLAPSE_MS] */
+    AUTO_COLLAPSE,
+
+    /** 点了右上角的小图标 */
+    ICON_TAPPED,
+}
+
+/**
+ * 「已在手机上使用」卡片此刻是否收拢成右上角的小图标（纯函数，JVM 可测）。
+ *
+ * 用户 20261127 定：这张卡片常驻画面中央容易误触「交还给电脑」，所以先在中央显示约 3 秒再收拢；
+ * 点小图标才回到画面中央，再点一下收起——不会一直悬挂。手动展开之后不再自动收走
+ * （用户是特意点开的，收走反而害人点空），用同一个图标收起。
+ *   刚持有 → 展开；满 3 秒 → 收拢；点图标 → 展开与收拢之间切换
+ *
+ * 只管「本机持有」这一态；「获取所有权」「只读」两张卡片是未持有时的主要操作入口，不收拢。
+ */
+fun heldCardCollapsed(current: Boolean, event: HeldCardEvent): Boolean = when (event) {
+    HeldCardEvent.HELD -> false
+    HeldCardEvent.AUTO_COLLAPSE -> true
+    HeldCardEvent.ICON_TAPPED -> !current
+}
+
 /** [sendOutcome] 的结果：新的界面状态 + 请求是否被服务端接受 */
 class SendOutcome(val state: SessionDetailUiState, val accepted: Boolean)
 

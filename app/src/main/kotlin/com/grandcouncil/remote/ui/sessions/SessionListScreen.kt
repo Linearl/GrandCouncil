@@ -3,6 +3,7 @@ package com.grandcouncil.remote.ui.sessions
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -1057,10 +1058,30 @@ private fun SwipeRevealItem(
             actions(close)
         }
         // 上层：内容（长按激活 + 左滑；translationX 渲染层变换，随 Animatable 实时更新）
+        // 长按激活时给出看得见的反馈（用户 20261127：只有震动的话，用户没有感知）：
+        // 卡片略微缩小（按下的手感），并向左探出一点，露出右侧操作区的边——提示「往左滑有操作」。
+        // 开始拖动后，「探出」随滑动距离在头 20dp 内淡出，不与拖动位移叠加。
+        val pressedScale by animateFloatAsState(
+            if (activated) 0.97f else 1f,
+            animationSpec = tween(150),
+            label = "swipeRevealScale",
+        )
+        val peekPx = with(LocalDensity.current) { 20.dp.toPx() }
+        val peek by animateFloatAsState(
+            if (activated) -peekPx else 0f,
+            animationSpec = tween(150),
+            label = "swipeRevealPeek",
+        )
         Box(
             Modifier
                 .fillMaxWidth()
-                .graphicsLayer { translationX = offsetX.value }
+                .graphicsLayer {
+                    val base = offsetX.value
+                    val peekFade = if (base == 0f) 1f else (1f + base / peekPx).coerceIn(0f, 1f)
+                    translationX = base + peek * peekFade
+                    scaleX = pressedScale
+                    scaleY = pressedScale
+                }
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
