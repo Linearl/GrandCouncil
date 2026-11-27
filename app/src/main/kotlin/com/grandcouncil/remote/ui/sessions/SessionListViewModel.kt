@@ -68,6 +68,10 @@ data class SessionListUiState(
      *  网关对已停止的项目是按需启动的，所以这里照常发请求——界面据此把这段等待解释成「正在请电脑启动」。
      *  加载成功或失败后移除；手动刷新（forceReload）时清空 */
     val startingProjects: Set<String> = emptySet(),
+    /** 收起的分组标题的 key："profileId:group:<分组名>" 或 "profileId:projectId:day:<日期>"。不在里面 = 展开 */
+    val sectionCollapsed: Set<String> = emptySet(),
+    /** 展开了「未运行的项目（N）」那一行的设备（profileId）。默认收起——停止的项目通常占绝大多数 */
+    val stoppedSectionExpanded: Set<String> = emptySet(),
     /** 当前展开的项目（懒加载目标）："profileId:projectId"，null=未展开 */
     val expandedProject: String? = null,
     /** profileId → 会话列表（兼容旧 view；保留用于已加载数据） */
@@ -451,6 +455,8 @@ class SessionListViewModel(
     /** 懒加载某个项目的会话列表（点项目才拉；只读取列表，不接管） */
     fun loadProjectSessions(profileId: String, projectId: String) {
         val profile = _uiState.value.profiles.firstOrNull { it.id == profileId } ?: return
+        // 先解开盖在这个项目上的收起状态（未运行的那一行、收起的分组），再谈展开
+        revealProjectSections(profileId, projectId)
         val key = "$profileId:$projectId"
         if (_uiState.value.sessionsByProject.containsKey(key) ||
             key in _uiState.value.sessionsLoading
@@ -508,4 +514,46 @@ class SessionListViewModel(
     fun collapseProject() {
         _uiState.value = _uiState.value.copy(expandedProject = null)
     }
+
+    /** 展开 / 收起一个分组标题（项目分组，或项目里的会话日期分组） */
+    fun toggleSection(key: String) {
+        val cur = _uiState.value.sectionCollapsed
+        _uiState.value = _uiState.value.copy(sectionCollapsed = if (key in cur) cur - key else cur + key)
+    }
+
+    /** 展开 / 收起「未运行的项目（N）」那一行 */
+    fun toggleStoppedSection(profileId: String) {
+        val cur = _uiState.value.stoppedSectionExpanded
+        _uiState.value = _uiState.value.copy(
+            stoppedSectionExpanded = if (profileId in cur) cur - profileId else cur + profileId,
+        )
+    }
+
+    /**
+     * 展开某个项目之前，先把盖在它上面的收起状态解开——否则项目展开了（或者开始加载了），用户却看不见：
+     * 未运行的项目默认收在「未运行的项目」那一行里，配了分组的项目还可能被收起的分组标题盖着。
+     * 搜索结果里点项目、从别处跳转过来，都走 [loadProjectSessions]，所以放在这里。
+     */
+    private fun revealProjectSections(profileId: String, projectId: String) {
+        val project = _uiState.value.projectsByProfile[profileId]?.firstOrNull { it.id == projectId } ?: return
+        var next = _uiState.value
+        if (project.state == ProjectEntryDto.STATE_STOPPED && profileId !in next.stoppedSectionExpanded) {
+            next = next.copy(stoppedSectionExpanded = next.stoppedSectionExpanded + profileId)
+        }
+        val groupKey = sectionKeyForProjectGroup(profileId, project)
+        if (groupKey in next.sectionCollapsed) {
+            next = next.copy(sectionCollapsed = next.sectionCollapsed - groupKey)
+        }
+        if (next !== _uiState.value) _uiState.value = next
+    }
 }
+
+/** 分组标题在 [SessionListUiState.sectionCollapsed] 里的 key（界面与 [SessionListViewModel] 共用） */
+internal fun sectionKeyForProjectGroup(profileId: String, project: ProjectEntryDto): String {
+    val group = if (project.id.equals("global", ignoreCase = true)) "Global" else project.group.trim()
+    return "$profileId:group:$group"
+}
+
+/** 项目里会话日期分组在 [SessionListUiState.sectionCollapsed] 里的 key */
+internal fun sectionKeyForDay(profileId: String, projectId: String, day: String): String =
+    "$profileId:$projectId:day:$day"

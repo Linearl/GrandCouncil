@@ -1,7 +1,9 @@
 package com.grandcouncil.remote.repository
 
+import com.grandcouncil.remote.DeviceIdentity
 import com.grandcouncil.remote.agent.AgentAdapterFactory
 import com.grandcouncil.remote.api.HttpClientFactory
+import com.grandcouncil.remote.api.ReasonixApi
 import com.grandcouncil.remote.api.dto.ChildSessionDto
 import com.grandcouncil.remote.api.dto.CapabilitiesDto
 import com.grandcouncil.remote.api.dto.ModelEntryDto
@@ -11,11 +13,18 @@ import com.grandcouncil.remote.connection.ConnectionProfile
 import com.grandcouncil.remote.model.RemoteMessage
 import com.grandcouncil.remote.model.RemoteSession
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import com.grandcouncil.remote.DeviceIdentity
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import retrofit2.HttpException
 
 /**
  * 会话仓库：会话列表/只读历史/服务器状态，经 AgentAdapter——
@@ -75,25 +84,102 @@ class SessionRepository {
      *  serve 代持锁，from=device_id 驱动桌面端只读切换；保留 /takeover-session 端点）
      *
      *  用专属超时（[LeasePolicy.takeoverTimeoutMs]）：这个请求要等电脑前的用户在弹窗里确认，
-     *  桌面端最多等 30 秒；沿用连接配置的 10~20 秒会比它先放弃，见 LeasePolicy 的说明。 */
-    suspend fun takeoverSession(profile: ConnectionProfile, projectId: String?, session: RemoteSession): Result<Unit> =
+     *  桌面端最多等 30 秒；沿用连接配置的 10~20 秒会比它先放弃，见 LeasePolicy 的说明。
+     *
+     *  [force]：走协议里的强制通道（请求体带 force）。桌面端闸门对它不弹确认框、直接接管并显示一条通知，
+     *  电脑端正在跑的回合会被中断。只在「电脑端没人确认」之后由用户明确点击才用（见 shouldOfferForceTakeover）；
+     *  服务端注释写明这层确认放在 GC 侧。
+     *
+     *  应答有两种成功形态（见 [TakeoverPoll]）：204 = 已接管；202 = 电脑端已同意、正在等它把手上的回合让出，
+     *  这时调一次 [onPending]（界面据此换提示语），然后轮询到终态。
+     *  非 2xx 包成 [HttpException] 抛出，保住状态码和响应体——失败文案靠响应体区分「被拒绝」和「没人确认」。 */
+    suspend fun takeoverSession(
+        profile: ConnectionProfile,
+        projectId: String?,
+        session: RemoteSession,
+        force: Boolean = false,
+        onPending: () -> Unit = {},
+    ): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                HttpClientFactory.createApi(
+                val api = HttpClientFactory.createApi(
                     profile.copy(
                         projectId = projectId,
                         timeoutMs = LeasePolicy.takeoverTimeoutMs(profile.timeoutMs),
                     ),
-                ).takeoverSession(
+                )
+                val resp = api.takeoverSessionRaw(
                     buildJsonObject {
                         put("name", JsonPrimitive(session.id))
                         // 任务 36：from = 本设备 id —— serve 接管成功后据此
                         // 通知桌面端切换运行时只读（设备维度）。
                         put("from", JsonPrimitive(DeviceIdentity.id()))
+                        if (force) put("force", JsonPrimitive(true))
                     },
                 )
-            }.map { }
+                if (!resp.isSuccessful) throw HttpException(resp)
+                if (resp.code() == 202) {
+                    onPending()
+                    val windowSeconds = runCatching {
+                        Json.parseToJsonElement(resp.body()?.string().orEmpty())
+                            .jsonObject["pollWindowSeconds"]?.jsonPrimitive?.intOrNull
+                    }.getOrNull() ?: DEFAULT_TAKEOVER_POLL_WINDOW_SECONDS
+                    awaitTakeover(api, session.id, windowSeconds)
+                }
+            }
         }
+
+    /** 202 响应体里没给 pollWindowSeconds 时的等待窗口（服务端默认值是 agent.SessionTakeoverYieldWindow = 30 秒） */
+    private val DEFAULT_TAKEOVER_POLL_WINDOW_SECONDS = 30
+
+    /**
+     * 接管 202 之后轮询 GET /status?session=<名字>，直到服务端完成接管（每次怎么判见 [takeoverPollDecision]）。
+     * 单次轮询读不到有效 JSON 时按「还在等」处理，超过窗口再按失败——不把读不全的响应当成完成，
+     * 也不因为一次网络抖动就放弃（抖动持续到超过窗口，最终按失败报告）。
+     *
+     * reasonix 当前构建在多数情况下不在 /status 里带轮询字段（见 [statusHasTakeoverFields] 的说明），
+     * 这时改看会话列表里这个会话的持有状态（[takeoverCompletionFromHeldBy]）：「本服务持有」就是已经接管完成。
+     * 20261127 真实流程实测：桌面端释放之后，会话列表里该会话变为 me，而 /status 里始终没有任何接管字段。
+     */
+    private suspend fun awaitTakeover(api: ReasonixApi, sessionName: String, windowSeconds: Int) {
+        val started = System.currentTimeMillis()
+        val windowMs = windowSeconds * 1000L + LeasePolicy.takeoverPollGraceMsForTest
+        while (true) {
+            delay(LeasePolicy.takeoverPollIntervalMsForTest)
+            val elapsed = System.currentTimeMillis() - started
+            val view = runCatching {
+                Json.parseToJsonElement(api.takeoverStatus(sessionName).string()).jsonObject
+            }.getOrNull()
+            val decision = if (statusHasTakeoverFields(view)) {
+                takeoverPollDecision(
+                    takeoverPending = view?.get("takeoverPending")?.jsonPrimitive?.booleanOrNull,
+                    failed = view?.get("takeoverStatus")?.jsonPrimitive?.contentOrNull == "failed",
+                    elapsedMs = elapsed,
+                    windowMs = windowMs,
+                )
+            } else {
+                val heldBy = runCatching { api.listSessions().firstOrNull { it.name == sessionName }?.heldBy }.getOrNull()
+                // 只有「本服务持有」才算完成；「电脑端持有」是还在等，「判断不了」（空闲、字段缺失）不能当成完成。
+                // 两种情况都受等待上限约束——漏掉上限的话，电脑端一直不释放就会永远等下去
+                val byHeldBy = takeoverCompletionFromHeldBy(heldBy)
+                if (byHeldBy == TakeoverPoll.Done) {
+                    TakeoverPoll.Done
+                } else {
+                    takeoverPollDecision(
+                        takeoverPending = if (byHeldBy == null) null else true,
+                        failed = false,
+                        elapsedMs = elapsed,
+                        windowMs = windowMs,
+                    )
+                }
+            }
+            when (decision) {
+                TakeoverPoll.Done -> return
+                TakeoverPoll.KeepWaiting -> Unit
+                is TakeoverPoll.Failed -> throw TakeoverPendingException(decision.reason)
+            }
+        }
+    }
 
     /** 只读加载会话历史（内部切换 serve 当前会话） */
     suspend fun loadHistory(

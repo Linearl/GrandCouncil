@@ -156,7 +156,8 @@ class TakeoverFailureMessageTest {
         )
         assertTrue("应说明是没确认: $msg", msg.contains("确认"))
         assertFalse("不该说成被占用或被拒绝: $msg", msg.contains("正在使用") || msg.contains("拒绝"))
-        assertTrue("应告诉用户去电脑上点允许: $msg", msg.contains("允许"))
+        // 20261127 起：没人在电脑前时不再只指引「去电脑上点允许」，而是提供「仍然接管」（见 ForceTakeoverTest）
+        assertTrue("应提供仍然接管: $msg", msg.contains("仍然接管"))
     }
 
     @Test

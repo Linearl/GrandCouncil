@@ -89,10 +89,22 @@ interface ReasonixApi {
     @POST("heartbeat")
     suspend fun heartbeat(@Body body: JsonObject): Unit
 
-    /** POST /takeover-session — 显式获取所有权（任务 538：GC 唯一 acquire 入口，设备级语义；
-     *  body: {"name","from"}；桌面弹窗确认后 serve 代持锁并按 from 切换只读 → 204；409=被拒绝） */
+    /**
+     * POST /takeover-session — 显式获取所有权（任务 538：GC 唯一 acquire 入口，设备级语义；
+     * body: {"name","from"[,"force"]}）。
+     *
+     * 要拿到状态码，所以声明成带响应体的 Response（不要改回 Unit）：
+     *   204 = 已接管（桌面端点了允许，或强制通道没弹框直接放行），不带响应体；
+     *   202 = 桌面端已同意，但它手上的回合还没让出，响应体 {"status":"pending","session":…,"pollWindowSeconds":…}，
+     *         客户端要轮询 [takeoverStatus] 到终态（SessionRepository.takeoverSession）；
+     *   409 = 被拒绝 / 没人确认（原因在响应体里）。
+     */
     @POST("takeover-session")
-    suspend fun takeoverSession(@Body body: JsonObject): Unit
+    suspend fun takeoverSessionRaw(@Body body: JsonObject): retrofit2.Response<okhttp3.ResponseBody>
+
+    /** GET /status?session=<名字> — 接管 202 之后轮询用：takeoverPending / takeoverStatus / takeoverMessage */
+    @GET("status")
+    suspend fun takeoverStatus(@Query("session") session: String): okhttp3.ResponseBody
 
     /** GET /context — 上下文（M3） */
     @GET("context")

@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -256,6 +257,8 @@ fun SessionDrawerContent(
                             onToggleFavorite = { viewModel.toggleFavorite(it) },
                             onExpandProject = viewModel::loadProjectSessions,
                             onCollapseProject = viewModel::collapseProject,
+                            onToggleSection = viewModel::toggleSection,
+                            onToggleStoppedSection = viewModel::toggleStoppedSection,
                         )
                     }
                 }
@@ -683,7 +686,7 @@ private fun projectColor(token: String): Color = when (token.trim().lowercase())
     else -> Color(0xFF6B7280)
 }
 
-/** 设备（serve pool 网关）→ 项目分组 → 项目 →（点项目展开）会话分组 → 会话。
+/** 设备（serve pool 网关）→ 项目分区（Global / 运行中 / 未运行的项目）→ 项目 →（点项目展开）会话按日期分组 → 会话。
  *  设备层只列项目（/manifest，懒加载）；点项目才拉该项目会话（不接管）。 */
 @Composable
 private fun DeviceProjectList(
@@ -698,6 +701,8 @@ private fun DeviceProjectList(
     onToggleFavorite: (AggregatedSession) -> Unit,
     onExpandProject: (profileId: String, projectId: String) -> Unit,
     onCollapseProject: () -> Unit,
+    onToggleSection: (key: String) -> Unit,
+    onToggleStoppedSection: (profileId: String) -> Unit,
 ) {
     androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize()) {
         profiles.forEach { profile ->
@@ -730,126 +735,64 @@ private fun DeviceProjectList(
                     )
                 }
             } else {
-                // 任务 541：servepool 的 virtual 'global' 项目（桌面端 Global 顶层区，
-                // 非 serve pool 注册项目）提升为独立分组且置顶——不混入「未分组」，
-                // 与桌面端顶层 Global 区语义对齐，Global scope 会话由此可选可接管。
-                val globalProjects = projects.filter { it.id.equals("global", ignoreCase = true) }
-                val byGroup = buildMap {
-                    if (globalProjects.isNotEmpty()) put("Global", globalProjects)
-                    projects.filterNot { it.id.equals("global", ignoreCase = true) }
-                        .groupBy { it.group.ifBlank { "未分组" } }
-                        .forEach { (group, groupProjects) -> put(group, groupProjects) }
+                // 项目分区（用户 20261127：列表东西太多）：Global 置顶 → 运行中的项目（按电脑端配的分组）→
+                // 「未运行的项目（N）」收成一行、默认收起。规则见 ProjectSections.kt 的 projectSections。
+                val sections = projectSections(projects)
+                val collapsed = state.sectionCollapsed
+                if (sections.global.isNotEmpty()) {
+                    val gk = sectionKeyForProjectGroup(profile.id, sections.global.first())
+                    item(key = "group-$gk") {
+                        GroupHeader(title = "Global", collapsed = gk in collapsed, onToggle = { onToggleSection(gk) })
+                    }
+                    if (gk !in collapsed) {
+                        sections.global.forEach { project ->
+                            projectWithSessions(
+                                profile, project, state, density, favorites, projectErrors,
+                                onOpen, onDelete, onToggleFavorite, onExpandProject, onCollapseProject, onToggleSection,
+                            )
+                        }
+                    }
                 }
-                byGroup.forEach { (group, groupProjects) ->
-                    item(key = "group-${profile.id}-${group}") {
-                        Text(
-                            group,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                sections.active.forEach { group ->
+                    val gk = sectionKeyForProjectGroup(profile.id, group.projects.first())
+                    // 没配分组（组名为空）就不显示分组标题
+                    if (group.name.isNotBlank()) {
+                        item(key = "group-$gk") {
+                            GroupHeader(title = group.name, collapsed = gk in collapsed, onToggle = { onToggleSection(gk) })
+                        }
+                    }
+                    if (gk !in collapsed) {
+                        group.projects.forEach { project ->
+                            projectWithSessions(
+                                profile, project, state, density, favorites, projectErrors,
+                                onOpen, onDelete, onToggleFavorite, onExpandProject, onCollapseProject, onToggleSection,
+                            )
+                        }
+                    }
+                }
+                if (sections.stoppedCount > 0) {
+                    val open = profile.id in state.stoppedSectionExpanded
+                    item(key = "stopped-${profile.id}") {
+                        StoppedSummaryRow(
+                            count = sections.stoppedCount,
+                            expanded = open,
+                            onToggle = { onToggleStoppedSection(profile.id) },
                         )
                     }
-                    groupProjects.forEach { project ->
-                        val key = "${profile.id}:${project.id}"
-                        val expanded = state.expandedProject == key
-                        // D9（20261127）：/manifest 带了项目的 state，实例 stopped 时在行上标出「未运行」。
-                        // 点开时请求照常发——网关会先把实例启动起来再应答，要等半分钟左右；等待期间
-                        // 展开区显示「正在请电脑启动」而不是干等（见下方 startingProjects 分支）。
-                        // 已经加载过会话的（比如之前运行时展开过）不标——缓存的历史会话照常可见。
-                        val cachedSessions = state.sessionsByProject[key]
-                        val notRunningMark = project.state == ProjectEntryDto.STATE_STOPPED && cachedSessions == null
-                        item(key = "project-${key}") {
-                            val color = projectColor(project.color)
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        if (expanded) onCollapseProject() else onExpandProject(profile.id, project.id)
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(Modifier.size(10.dp).background(if (project.color.isBlank()) color else color, CircleShape))
-                                Text(
-                                    project.name.ifBlank { project.id },
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    modifier = Modifier.padding(start = 8.dp).weight(1f),
-                                )
-                                if (notRunningMark) {
-                                    Text(
-                                        stringResource(R.string.sessions_project_not_running),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier
-                                            .padding(end = 6.dp)
-                                            .background(
-                                                MaterialTheme.colorScheme.surfaceVariant,
-                                                RoundedCornerShape(4.dp),
-                                            )
-                                            .padding(horizontal = 6.dp, vertical = 1.dp),
-                                    )
+                    if (open) {
+                        sections.stopped.forEach { group ->
+                            val gk = sectionKeyForProjectGroup(profile.id, group.projects.first())
+                            if (group.name.isNotBlank()) {
+                                item(key = "group-$gk") {
+                                    GroupHeader(title = group.name, collapsed = gk in collapsed, onToggle = { onToggleSection(gk) })
                                 }
-                                Text(
-                                    if (expanded) "▾" else "▸",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
                             }
-                        }
-                        if (expanded) {
-                            val keySessions = cachedSessions.orEmpty()
-                            val loadError = projectErrors[key]
-                            val isLoading = key in state.sessionsLoading
-                            if (loadError != null) {
-                                item(key = "sess-error-${key}") {
-                                    Text(
-                                        "⚠ 加载会话失败：$loadError",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+                            if (gk !in collapsed) {
+                                group.projects.forEach { project ->
+                                    projectWithSessions(
+                                        profile, project, state, density, favorites, projectErrors,
+                                        onOpen, onDelete, onToggleFavorite, onExpandProject, onCollapseProject, onToggleSection,
                                     )
-                                }
-                            } else if (isLoading && key in state.startingProjects) {
-                                // 点开时项目还没运行：这个请求是在等电脑把它启动起来，把这段等待说清楚
-                                item(key = "sess-starting-${key}") {
-                                    Text(
-                                        stringResource(R.string.sessions_project_starting_hint),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
-                                    )
-                                }
-                            } else if (isLoading) {
-                                // zcode 20261125 新发现②：拉取期间给反馈，避免展开后纯空白
-                                item(key = "sess-loading-${key}") {
-                                    Text(
-                                        "加载会话中…",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
-                                    )
-                                }
-                            } else if (keySessions.isEmpty()) {
-                                item(key = "sess-empty-${key}") {
-                                    Text(
-                                        "该项目暂无会话",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
-                                    )
-                                }
-                            } else {
-                                keySessions.forEach { session ->
-                                    item(key = "sess-${key}-${session.id}") {
-                                        SessionItem(
-                                            item = AggregatedSession(session, profile, projectId = project.id),
-                                            density = density,
-                                            showDevice = false,
-                                            isFavorite = "${profile.id}:${session.id}" in favorites,
-                                            onClick = { onOpen(AggregatedSession(session, profile, projectId = project.id)) },
-                                            onDelete = { onDelete(AggregatedSession(session, profile, projectId = project.id)) },
-                                            onToggleFavorite = { onToggleFavorite(AggregatedSession(session, profile, projectId = project.id)) },
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -857,6 +800,218 @@ private fun DeviceProjectList(
                 }
             }
         }
+    }
+}
+
+/**
+ * 一个项目在列表里占的条目：项目行，加上展开后的状态行或会话。
+ * 会话再按日期分组（今天 / 昨天 / 更早；只有一个日期组时不显示标题，见 [showDayHeaders]），日期组可以收起。
+ */
+private fun LazyListScope.projectWithSessions(
+    profile: ConnectionProfile,
+    project: ProjectEntryDto,
+    state: SessionListUiState,
+    density: DensityPreset,
+    favorites: Set<String>,
+    projectErrors: Map<String, String>,
+    onOpen: (AggregatedSession) -> Unit,
+    onDelete: (AggregatedSession) -> Unit,
+    onToggleFavorite: (AggregatedSession) -> Unit,
+    onExpandProject: (profileId: String, projectId: String) -> Unit,
+    onCollapseProject: () -> Unit,
+    onToggleSection: (key: String) -> Unit,
+) {
+    val key = "${profile.id}:${project.id}"
+    val expanded = state.expandedProject == key
+    // D9（20261127）：/manifest 带了项目的 state，实例 stopped 时在行上标出「未运行」。
+    // 点开时请求照常发——网关会先把实例启动起来再应答，要等半分钟左右；等待期间
+    // 展开区显示「正在请电脑启动」而不是干等（见下方 startingProjects 分支）。
+    // 已经加载过会话的（比如之前运行时展开过）不标——缓存的历史会话照常可见。
+    val cachedSessions = state.sessionsByProject[key]
+    val notRunningMark = project.state == ProjectEntryDto.STATE_STOPPED && cachedSessions == null
+    item(key = "project-$key") {
+        val color = projectColor(project.color)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable {
+                    if (expanded) onCollapseProject() else onExpandProject(profile.id, project.id)
+                }
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(10.dp).background(color, CircleShape))
+            Text(
+                project.name.ifBlank { project.id },
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.padding(start = 8.dp).weight(1f),
+            )
+            if (notRunningMark) {
+                Text(
+                    stringResource(R.string.sessions_project_not_running),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .background(
+                            MaterialTheme.colorScheme.surfaceVariant,
+                            RoundedCornerShape(4.dp),
+                        )
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                )
+            }
+            Text(
+                if (expanded) "▾" else "▸",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    if (!expanded) return
+
+    val keySessions = cachedSessions.orEmpty()
+    val loadError = projectErrors[key]
+    val isLoading = key in state.sessionsLoading
+    if (loadError != null) {
+        item(key = "sess-error-$key") {
+            Text(
+                "⚠ 加载会话失败：$loadError",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+            )
+        }
+    } else if (isLoading && key in state.startingProjects) {
+        // 点开时项目还没运行：这个请求是在等电脑把它启动起来，把这段等待说清楚
+        item(key = "sess-starting-$key") {
+            Text(
+                stringResource(R.string.sessions_project_starting_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+            )
+        }
+    } else if (isLoading) {
+        // zcode 20261125 新发现②：拉取期间给反馈，避免展开后纯空白
+        item(key = "sess-loading-$key") {
+            Text(
+                "加载会话中…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+            )
+        }
+    } else if (keySessions.isEmpty()) {
+        item(key = "sess-empty-$key") {
+            Text(
+                "该项目暂无会话",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+            )
+        }
+    } else {
+        val dayGroups = groupByDay(keySessions.map { AggregatedSession(it, profile, projectId = project.id) })
+        val withHeaders = showDayHeaders(dayGroups)
+        dayGroups.forEach { (day, list) ->
+            val dk = sectionKeyForDay(profile.id, project.id, day)
+            if (withHeaders) {
+                item(key = "sess-day-$dk") {
+                    DayHeader(
+                        day = day,
+                        count = list.size,
+                        collapsed = dk in state.sectionCollapsed,
+                        onToggle = { onToggleSection(dk) },
+                    )
+                }
+            }
+            if (!withHeaders || dk !in state.sectionCollapsed) {
+                list.forEach { s ->
+                    item(key = "sess-$key-${s.session.id}") {
+                        SessionItem(
+                            item = s,
+                            density = density,
+                            showDevice = false,
+                            isFavorite = "${profile.id}:${s.session.id}" in favorites,
+                            onClick = { onOpen(s) },
+                            onDelete = { onDelete(s) },
+                            onToggleFavorite = { onToggleFavorite(s) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 分组标题（Global、电脑端配的项目分组）：可点击收起 / 展开。箭头放在左边，和项目行（箭头在右）区分开 */
+@Composable
+private fun GroupHeader(title: String, collapsed: Boolean, onToggle: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (collapsed) "▸" else "▾",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 6.dp),
+        )
+        Text(
+            title,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * 「未运行的项目（N）」：把停止的项目收成一行，默认收起（用户 20261127：列表东西太多）。
+ * 点开它就是请电脑把那个项目启动起来，所以单独放、不跟正在用的项目混在一起。
+ */
+@Composable
+private fun StoppedSummaryRow(count: Int, expanded: Boolean, onToggle: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (expanded) "▾" else "▸",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 6.dp),
+        )
+        Text(
+            stringResource(R.string.sessions_stopped_projects, count),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** 项目里会话的日期分组标题（今天 / 昨天 / 更早 · 数量）：可点击收起 / 展开 */
+@Composable
+private fun DayHeader(day: String, count: Int, collapsed: Boolean, onToggle: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(start = 44.dp, end = 24.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "$day · $count",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            if (collapsed) "▸" else "▾",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -979,8 +1134,8 @@ private fun SessionGroupedList(
     }
 }
 
-/** 按日期分组（今天/昨天/更早）——会话名格式：YYYYMMDD-HHMMSS.xxx-model */
-private fun groupByDay(sessions: List<AggregatedSession>): List<Pair<String, List<AggregatedSession>>> {
+/** 按日期分组（今天/昨天/更早）——会话名格式：YYYYMMDD-HHMMSS.xxx-model。项目里的会话也用它分组（见 ProjectSections.kt） */
+internal fun groupByDay(sessions: List<AggregatedSession>): List<Pair<String, List<AggregatedSession>>> {
     val today = LocalDate.now()
     val grouped = linkedMapOf<String, MutableList<AggregatedSession>>()
     sessions.forEach { item ->

@@ -63,6 +63,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -208,8 +209,8 @@ fun SessionDetailScreen(
     }
     val handbackIconDescription =
         if (cardCollapsed) "已在手机上使用，点开可交还给电脑" else "收起「交还给电脑」"
-    // 正在等待电脑前的用户确认接管
-    val waitingDesktopConfirm = state.takingOverNotice && state.takingOver
+    // 正在等待电脑前的用户确认接管。强制通道（「仍然接管」）不等确认，不显示这条提示
+    val waitingDesktopConfirm = state.takingOverNotice && state.takingOver && !state.forcingTakeover
     // 点击消息区空白收起软键盘
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -233,8 +234,19 @@ fun SessionDetailScreen(
         state.actionNotice?.let { msg ->
             // 先清掉上一条，避免连续失败时排队堆积
             actionNoticeHost.currentSnackbarData?.dismiss()
-            actionNoticeHost.showSnackbar(msg, duration = SnackbarDuration.Long)
+            // 接管因「电脑端没人确认」失败时，通知条带一个「仍然接管」：停在屏幕上直到用户选择
+            // （点了动作、划掉或点关闭），不自动消失——它是这种情况下唯一的接管途径
+            val offerForce = state.forceTakeoverOffered
+            val result = actionNoticeHost.showSnackbar(
+                message = msg,
+                actionLabel = if (offerForce) FORCE_TAKEOVER_ACTION else null,
+                withDismissAction = offerForce,
+                duration = if (offerForce) SnackbarDuration.Indefinite else SnackbarDuration.Long,
+            )
             viewModel.clearActionNotice()
+            if (offerForce && result == SnackbarResult.ActionPerformed) {
+                viewModel.takeover(force = true)
+            }
         }
     }
 
@@ -483,7 +495,18 @@ fun SessionDetailScreen(
                 }
                 // 等待电脑前的人确认接管：原先这十几秒里按钮只写「获取中…」，
                 // 用户不知道其实需要去电脑上点一下「允许」（20261127 桌面端日志实证）。
-                if (waitingDesktopConfirm) {
+                if (state.takeoverPending) {
+                    // 电脑端已同意、但手上的回合还没让出：这一步不需要任何人操作，换一句提示
+                    Text(
+                        takeoverPendingText(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.tertiaryContainer)
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                } else if (waitingDesktopConfirm) {
                     Text(
                         takeoverWaitingText(),
                         style = MaterialTheme.typography.labelSmall,
@@ -725,6 +748,8 @@ fun SessionDetailScreen(
                                             ) {
                                                 Text(
                                                     when {
+                                                        state.forcingTakeover -> forceTakeoverInProgressText()
+                                                        state.takeoverPending -> "正在等电脑让出…"
                                                         state.takingOver -> "正在等待电脑确认…"
                                                         state.releasingOwnership -> "交还中…"
                                                         isHeldByMe -> "交还给电脑"

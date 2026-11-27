@@ -99,6 +99,12 @@ data class SessionDetailUiState(
     val acquiredHere: Boolean = false,
     /** 正在等待桌面端确认：界面显示「请在电脑上点允许」（见 takeoverWaitingText） */
     val takingOverNotice: Boolean = false,
+    /** 本次接管走的是强制通道（不等电脑端确认）。按钮文字不提「等待确认」 */
+    val forcingTakeover: Boolean = false,
+    /** 上一次接管因为「电脑端没人确认」失败，通知条上提供了「仍然接管」（见 shouldOfferForceTakeover） */
+    val forceTakeoverOffered: Boolean = false,
+    /** 电脑端已同意接管，但它手上的回合还没让出，正在等服务端完成（见 repository.TakeoverPoll） */
+    val takeoverPending: Boolean = false,
     /** GC-22 远程附件：已物化的 @ref（非空=随下条消息发送；内容物化在 PC 端，无手机路径外泄） */
     val attachmentRef: String? = null,
     /** 附件上传中（fail-closed：true 时禁发） */
@@ -264,24 +270,54 @@ class SessionDetailViewModel(
         isHeldLocally(session?.heldBy, acquiredHere, ownershipReleased)
     }
 
-    /** 显式接管会话（「获取所有权」按钮触发；POST /p/<id>/takeover-session） */
-    fun takeover() {
+    /**
+     * 显式接管会话（「获取所有权」按钮触发；POST /p/<id>/takeover-session）。
+     *
+     * [force]：电脑端没人确认之后，用户在通知条上点了「仍然接管」——走协议里的强制通道，桌面端不弹确认框、
+     * 直接接管，正在跑的回合会被中断（见 [shouldOfferForceTakeover]）。这是桌面端「超时按拒绝处理」
+     * 这一设计缺口在 reasonix 侧修正之前的过渡做法。
+     */
+    fun takeover(force: Boolean = false) {
         val s = session ?: return
+        if (_uiState.value.takingOver) return
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(takingOver = true, actionNotice = null, takingOverNotice = true)
-            repository.takeoverSession(profile, profile.projectId, s)
+            _uiState.value = _uiState.value.copy(
+                takingOver = true,
+                forcingTakeover = force,
+                takeoverPending = false,
+                actionNotice = null,
+                takingOverNotice = true,
+                forceTakeoverOffered = false,
+            )
+            repository.takeoverSession(
+                profile,
+                profile.projectId,
+                s,
+                force,
+                onPending = { _uiState.value = _uiState.value.copy(takeoverPending = true) },
+            )
                 .onSuccess {
-                    // 204 = 桌面端用户已点允许。记下「页面内已获取」，界面据此解锁输入——
-                    // 会话快照 heldBy 不会变，不能靠它（20261127 实测：成功后界面毫无变化）。
-                    _uiState.value = _uiState.value.copy(takingOver = false, acquiredHere = true)
+                    // 204 = 已接管（常规：桌面端用户点了允许；强制：桌面端没弹框直接放行）；或 202 之后服务端完成了让出。
+                    // 记下「页面内已获取」，界面据此解锁输入——会话快照 heldBy 不会变，不能靠它（20261127 实测：成功后界面毫无变化）。
+                    _uiState.value = _uiState.value.copy(
+                        takingOver = false,
+                        forcingTakeover = false,
+                        takeoverPending = false,
+                        acquiredHere = true,
+                    )
                     load()
                 }
                 .onFailure { e ->
                     // 失败原因走 actionNotice（可见）。原先写 error，而有历史消息时 error 不显示——
                     // 用户点了「获取所有权」后界面毫无反应（20261127 实测），卡在无法输入。
+                    val body = httpErrorBody(e)
                     _uiState.value = _uiState.value.copy(
                         takingOver = false,
-                        actionNotice = takeoverFailureMessage(e, httpErrorBody(e)),
+                        forcingTakeover = false,
+                        takeoverPending = false,
+                        actionNotice = takeoverFailureMessage(e, body),
+                        // 只有「电脑端没人确认」才提供「仍然接管」；明确被拒绝的不提供
+                        forceTakeoverOffered = !force && shouldOfferForceTakeover(e, body),
                     )
                 }
         }
@@ -292,16 +328,26 @@ class SessionDetailViewModel(
     fun takeoverThenSend(text: String) {
         val s = session ?: return
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(takingOver = true, actionNotice = null, takingOverNotice = true)
-            repository.takeoverSession(profile, profile.projectId, s)
+            _uiState.value = _uiState.value.copy(
+                takingOver = true,
+                forcingTakeover = false,
+                takeoverPending = false,
+                actionNotice = null,
+                takingOverNotice = true,
+                forceTakeoverOffered = false,
+            )
+            repository.takeoverSession(profile, profile.projectId, s, onPending = {
+                _uiState.value = _uiState.value.copy(takeoverPending = true)
+            })
                 .onSuccess {
-                    _uiState.value = _uiState.value.copy(takingOver = false, acquiredHere = true)
+                    _uiState.value = _uiState.value.copy(takingOver = false, takeoverPending = false, acquiredHere = true)
                     load()
                     if (text.isNotBlank()) send(text)
                 }
                 .onFailure { e ->
                     _uiState.value = _uiState.value.copy(
                         takingOver = false,
+                        takeoverPending = false,
                         actionNotice = takeoverFailureMessage(e, httpErrorBody(e)),
                         // 接管没成功，消息没发出去：文字放回输入框，不让用户白打一遍。
                         // UI 层在调用前已把输入框清空，靠 restoreInput 回填。
@@ -619,8 +665,9 @@ class SessionDetailViewModel(
 
     /** UI 消费完操作反馈后清空（避免重复显示） */
     fun clearActionNotice() {
-        if (_uiState.value.actionNotice != null) {
-            _uiState.value = _uiState.value.copy(actionNotice = null)
+        val cur = _uiState.value
+        if (cur.actionNotice != null || cur.forceTakeoverOffered) {
+            _uiState.value = cur.copy(actionNotice = null, forceTakeoverOffered = false)
         }
     }
 

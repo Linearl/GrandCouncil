@@ -42,6 +42,21 @@ object LeasePolicy {
         maxOf(connectionTimeoutMs, TAKEOVER_MIN_TIMEOUT_MS)
 
     /**
+     * 接管 202（电脑端已同意、正在等它把手上的回合让出）之后轮询的节奏与宽限。
+     * 服务端在响应头里建议 Retry-After: 5，这里取 2 秒让界面更跟手；
+     * 等待上限 = 服务端在 202 响应体里给的 pollWindowSeconds + [TAKEOVER_POLL_GRACE_MS]，超过就按失败处理，不无限等。
+     */
+    const val TAKEOVER_POLL_INTERVAL_MS = 2_000L
+    const val TAKEOVER_POLL_GRACE_MS = 10_000L
+
+    /** 测试用：把轮询间隔和宽限调短，免得单测为了等几次轮询睡好几秒。生产代码不要改它们 */
+    @JvmField
+    internal var takeoverPollIntervalMsForTest: Long = TAKEOVER_POLL_INTERVAL_MS
+
+    @JvmField
+    internal var takeoverPollGraceMsForTest: Long = TAKEOVER_POLL_GRACE_MS
+
+    /**
      * 不变式：接管超时必须盖过桌面端确认窗口并至少留 5 秒余量，否则手机永远等不到「允许」。
      * 违反即返回 false（单测锁定，防止后续调参把接管链调坏）。
      */

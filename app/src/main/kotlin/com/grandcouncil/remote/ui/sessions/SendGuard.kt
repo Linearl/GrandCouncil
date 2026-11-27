@@ -2,6 +2,7 @@ package com.grandcouncil.remote.ui.sessions
 
 import com.grandcouncil.remote.model.HeldBy
 import com.grandcouncil.remote.repository.LeasePolicy
+import com.grandcouncil.remote.repository.TakeoverPendingException
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
@@ -37,18 +38,58 @@ fun isHeldLocally(snapshotHeldBy: HeldBy?, acquiredHere: Boolean, releasedHere: 
     else -> snapshotHeldBy == HeldBy.ME
 }
 
+/** 接管超时（电脑端没人确认）后，通知条上给出的动作的文字；点击后走强制通道接管（见 [shouldOfferForceTakeover]） */
+const val FORCE_TAKEOVER_ACTION = "仍然接管"
+
+/** 网关对「只能在手机上查看的项目」（如 Global）的接管 / 发送回 501，响应体里带这句 */
+private val VIRTUAL_PROJECT = Regex("virtual project", RegexOption.IGNORE_CASE)
+
+/** 这个项目在电脑端只开放了「查看」，没有开放在手机上接管和发送（如网关的虚拟项目 Global） */
+const val VIRTUAL_PROJECT_VIEW_ONLY_TEXT = "这个项目目前只能在手机上查看，还不能在手机上接管和发送"
+
+/**
+ * 接管失败后要不要提供「仍然接管」（纯函数）。
+ *
+ * 桌面端闸门现在的规则是「30 秒没人确认按拒绝处理」——电脑前没人时手机永远接管不了，和「人不在电脑前，
+ * 拿手机接着聊」正好相反。这是 reasonix 侧的设计缺口（已写交接文档）；在那之前 GC 先做过渡：没人确认时
+ * 提供「仍然接管」，走协议里已有的强制通道（请求带 force）——不弹确认框直接接管，电脑端显示一条通知，
+ * 代价是会中断电脑端正在跑的回合，所以要用户明确点一下。
+ * 只有「没人确认」才提供。电脑端明确点了拒绝的不提供：那是一个明确的决定，手机不该绕过它。
+ */
+fun shouldOfferForceTakeover(err: Throwable?, errorBody: String? = null): Boolean =
+    isDesktopNoAnswer((err?.message.orEmpty()) + " " + errorBody.orEmpty())
+
+/** 桌面端的确认提示没有人应答（服务端在 409 的响应体里明确说明） */
+private fun isDesktopNoAnswer(evidence: String): Boolean =
+    evidence.contains("no desktop response", ignoreCase = true) ||
+        evidence.contains("prompt timed out", ignoreCase = true)
+
+/** 走强制通道接管期间，按钮上的文字。强制通道不等电脑端确认，所以不能沿用「正在等待电脑确认…」 */
+fun forceTakeoverInProgressText(): String = "正在接管…"
+
+/** 等电脑让出期间的提示：电脑端已经同意，这一步不需要任何人操作（规则见 repository.TakeoverPoll） */
+fun takeoverPendingText(): String =
+    "电脑端已同意接管，正在等电脑上正在进行的任务结束，请稍候…"
+
+private fun takeoverPendingFailureText(reason: String): String = when (reason) {
+    // 服务端报告的失败原因里可能有内部信息，不透出
+    "serve-reported" -> "接管没有成功：电脑端没能把这个会话让出来（它手上的任务还没结束）。等一会儿再试"
+    else -> "接管没有成功：等了很久电脑端还没把这个会话让出来。等电脑上的任务结束后再试"
+}
+
 /**
  * send 失败文案分流（任务书 3：失败可读，不得裸报错）：
  * - HTTP 409 = serve 设备级守卫拒绝（快照陈旧/租约已过期的兜底路径）
  *   → 明确引导接管，与非持有拦截文案一致；
+ * - 只能在手机上查看的项目（501）→ 说明这个项目不能在手机上发送；
  * - 其余错误保留原始信息（发送失败：…）。
  */
 fun sendFailureMessage(err: Throwable?): String {
     val msg = err?.message ?: return "发送失败：未知错误"
-    return if (msg.contains("HTTP 409")) {
-        "本设备未持有所有权，点「接管」获取所有权后再发送"
-    } else {
-        "发送失败：$msg"
+    return when {
+        msg.contains("HTTP 409") -> "本设备未持有所有权，点「接管」获取所有权后再发送"
+        VIRTUAL_PROJECT.containsMatchIn(msg) -> "发送失败：这个项目目前只能在手机上查看，还不能在手机上发送"
+        else -> "发送失败：$msg"
     }
 }
 
@@ -121,13 +162,19 @@ fun takeoverFailureMessage(err: Throwable?, errorBody: String? = null): String {
     // 点了「获取所有权」之后需要在电脑上做什么——手机这边不提示的话，用户不知道电脑上弹了确认
     val desktopHint = "点「获取所有权」后，电脑上会弹出确认提示，请在 $windowSeconds 秒内点「允许」"
     err ?: return "接管没有成功：没有收到电脑端的回应。请确认电脑上的 Reasonix 还开着，然后重试"
+    // 202 之后没能等到电脑让出（见 takeoverPollDecision）
+    if (err is TakeoverPendingException) return takeoverPendingFailureText(err.reason)
     val msg = err.message.orEmpty()
     val evidence = msg + " " + errorBody.orEmpty()
     return when {
-        // 桌面端弹了确认提示，但 30 秒内没有人点允许
-        evidence.contains("no desktop response", ignoreCase = true) ||
-            evidence.contains("prompt timed out", ignoreCase = true) ->
-            "接管没有成功：电脑上 $windowSeconds 秒内没有确认。$desktopHint"
+        // 桌面端弹了确认提示，但 30 秒内没有人点允许。
+        // 没人在电脑前是这个场景最常见的原因，所以指向「仍然接管」并说明后果（见 shouldOfferForceTakeover）。
+        isDesktopNoAnswer(evidence) ->
+            "接管没有成功：电脑上 $windowSeconds 秒内没有确认。没人在电脑前的话，点「$FORCE_TAKEOVER_ACTION」即可接管" +
+                "（电脑端正在进行的任务会被中断）"
+
+        // 只能在手机上查看的项目（如 Global）：电脑端还没开放在手机上接管它，重试和强制都没用
+        VIRTUAL_PROJECT.containsMatchIn(evidence) -> VIRTUAL_PROJECT_VIEW_ONLY_TEXT
 
         // 桌面端的用户点了拒绝
         evidence.contains("rejected by the desktop", ignoreCase = true) ->
