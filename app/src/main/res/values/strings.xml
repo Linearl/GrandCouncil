@@ -19,6 +19,9 @@
     <string name="sessions_loading">加载中…</string>
     <string name="sessions_held_other">被其他进程占用（只读）</string>
     <string name="sessions_held_me">本 serve 持有</string>
+    <!-- D9：电脑端该项目未运行时，行上的标记与展开后的说明 -->
+    <string name="sessions_project_not_running">未运行</string>
+    <string name="sessions_project_not_running_hint">这个项目没有在电脑上运行，所以看不到它的会话。在电脑上的 Reasonix 里打开这个项目后，下拉刷新再来看。</string>
 
     <!-- 连接管理 -->
     <string name="connections_title">远端连接</string>
@@ -30,6 +33,11 @@
     <string name="connections_use">使用</string>
     <string name="connections_save">保存</string>
     <string name="connections_cancel">取消</string>
+    <string name="connections_edit">编辑</string>
+    <string name="connections_unnamed">未命名连接</string>
+    <string name="connections_custom_address">自定义地址</string>
+    <!-- 连接测试失败后的排查提示：写用户照着能做的步骤，不写开发仓里的脚本命令 -->
+    <string name="connections_fail_hint">💡 连不上时按顺序检查：\n1. 电脑上 Reasonix 桌面版 → 设置 → 集成与连接 → 本地服务，「启用远程网关」是否开着\n2. 手机和电脑是否在同一个局域网（或组网 / 隧道是否连通）\n3. 地址和令牌是否填对——可在电脑端点「复制连接」，再用「剪贴板」按钮重新填入</string>
 
     <!-- 连接编辑表单 -->
     <string name="field_name">名称</string>

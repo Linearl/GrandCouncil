@@ -54,6 +54,9 @@ data class SessionListUiState(
     /** zcode 20261125 新发现②：展开拉取期间的 loading key 集合（"profileId:projectId"），
      *  Set 而非单值——多项目并发拉取互不覆盖（A 加载中点 B，两者的标记共存） */
     val sessionsLoading: Set<String> = emptySet(),
+    /** D9：因「实例未运行」而没有发请求就展开的项目 key 集合。UI 据此在展开区显示「未运行」说明。
+     *  手动刷新（forceReload）时清空——重新拿到 /manifest 后状态可能已变 */
+    val notRunningExpanded: Set<String> = emptySet(),
     /** 当前展开的项目（懒加载目标）："profileId:projectId"，null=未展开 */
     val expandedProject: String? = null,
     /** profileId → 会话列表（兼容旧 view；保留用于已加载数据） */
@@ -375,6 +378,7 @@ class SessionListViewModel(
             projectsByProfile = emptyMap(),
             expandedProject = null,
             projectErrors = emptyMap(),
+            notRunningExpanded = emptySet(),
         )
         refresh(showSpinner = true)
         // 任务 537：搜索中手动刷新后搜索数据面被清空，重新补拉避免误显「无匹配会话」
@@ -444,6 +448,18 @@ class SessionListViewModel(
             _uiState.value = _uiState.value.copy(expandedProject = key)
             return
         }
+        // D9（20261127）：实例未运行且没有缓存会话 → 不发请求，只展开。
+        // 服务端在实例 stopped 时对 /sessions 不返回，会挂到 45s 超时才报错；而 /manifest
+        // 已经带了 state，没必要发这个注定失败的请求。判断放在这里（所有「点开项目」
+        // 路径的汇聚点），搜索结果里点项目也走这里，不会漏。
+        // 已经有缓存的不拦——缓存里的历史会话照常可见。
+        if (isProjectNotRunning(profileId, projectId)) {
+            _uiState.value = _uiState.value.copy(
+                expandedProject = key,
+                notRunningExpanded = _uiState.value.notRunningExpanded + key,
+            )
+            return
+        }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(
                 expandedProject = key,
@@ -465,6 +481,16 @@ class SessionListViewModel(
                     )
                 }
         }
+    }
+
+    /**
+     * 该项目是否「实例未运行且没有缓存的会话」。
+     * 只认 /manifest 明确给出的 stopped；state 缺失或取值未知时不拦（宁可发请求，也不误拦）。
+     */
+    private fun isProjectNotRunning(profileId: String, projectId: String): Boolean {
+        val project = _uiState.value.projectsByProfile[profileId]
+            ?.firstOrNull { it.id == projectId } ?: return false
+        return project.state == ProjectEntryDto.STATE_STOPPED
     }
 
     /** 收起项目（不拉取） */

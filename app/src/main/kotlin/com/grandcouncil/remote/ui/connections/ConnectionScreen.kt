@@ -154,9 +154,24 @@ private fun ProfileItem(
         Column(Modifier.padding(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(profile.name, style = MaterialTheme.typography.titleMedium)
+                    // 名称空值回退：向导保存的连接 name=baseUrl，编辑器允许留空——
+                    // 留空时标题是一行空白；名称就是地址时副标题不再把地址重复一遍
+                    val displayName = profile.name.trim()
+                    val nameIsUrl = displayName == profile.baseUrl.trim()
                     Text(
-                        "${profile.agentType.label} · ${profile.type?.label ?: "自定义地址"} · ${profile.baseUrl}",
+                        displayName.ifBlank { stringResource(R.string.connections_unnamed) },
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        buildString {
+                            append(profile.agentType.label)
+                            append(" · ")
+                            append(profile.type?.label ?: stringResource(R.string.connections_custom_address))
+                            if (!nameIsUrl && profile.baseUrl.isNotBlank()) {
+                                append(" · ")
+                                append(profile.baseUrl)
+                            }
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -172,14 +187,14 @@ private fun ProfileItem(
                     }
                 }
                 IconButton(onClick = onEdit) {
-                    Icon(Icons.Filled.Edit, contentDescription = "编辑")
+                    Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.connections_edit))
                 }
                 IconButton(onClick = { confirmDelete = true }) {
                     Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.connections_delete))
                 }
             }
             results.forEach { result ->
-                // 任务 7：warn=连接可用但能力受限（旧 serve/能力探测未完成），警示色与纯通过区分
+                // 任务 7：warn=连接可用但能力受限（旧版/能力探测未完成），警示色与纯通过区分
                 val mark = if (result.success) if (result.warn) "△" else "✓" else "✗"
                 val color = when {
                     !result.success -> MaterialTheme.colorScheme.error
@@ -192,10 +207,12 @@ private fun ProfileItem(
                     color = color,
                 )
             }
-            // 连接失败提示：电脑端按需启动对应项目 serve（懒加载闭环）
+            // 连接失败的排查提示。原先这里写的是 GC 开发仓里的脚本命令
+            // （bash scripts/serve-manager.sh start …）——用户电脑上没有这个脚本，
+            // 且把连接名当成了项目名。改为用户实际能照着做的排查步骤。
             if (results.any { !it.success }) {
                 Text(
-                    "💡 未启动？在电脑上运行：bash scripts/serve-manager.sh start ${profile.name}",
+                    stringResource(R.string.connections_fail_hint),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 6.dp),
@@ -266,12 +283,14 @@ private fun ProfileEditorDialog(
         text = {
             Column {
                 // tl1539 简化：接入方式科普——本质都是「地址+访问令牌」两样，三种填法殊途同归
+                // 文案与「使用指南」对齐：地址和令牌都在电脑端 Reasonix 桌面版的同一个页面获取
                 Text(
-                    "接入方式说明：所有方式本质都是填「地址 + 访问令牌」两样。\n" +
-                        "· 手动输入：电脑端运行 reasonix serve 后，把地址和令牌填入下方\n" +
-                        "· 扫码：电脑端「设置 → 本地服务」展示连接二维码，扫码可拍照或从相册选图\n" +
-                        "· 剪贴板：电脑端点「复制连接」，再点下方剪贴板按钮自动填入\n" +
-                        "（令牌与二维码均在电脑端 reasonix 桌面版「设置 → 本地服务」中获取）",
+                    "地址和令牌都在电脑端获取：Reasonix 桌面版 → 设置 → 集成与连接 → 本地服务。\n" +
+                        "（设置里没有「本地服务」？先到 设置 → 实验室，在「资源治理」里把「本地服务」打开。）\n\n" +
+                        "三种填法任选：\n" +
+                        "· 剪贴板：电脑端点「复制连接」，再点下方「剪贴板」自动填入（最省事）\n" +
+                        "· 扫码：电脑端同一页面出示二维码，用下方「扫码」拍摄或从相册选图\n" +
+                        "· 手动输入：把地址和令牌分别填进下面两个框",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 8.dp),
@@ -315,33 +334,42 @@ private fun ProfileEditorDialog(
                     }
                 }
                 // 高级可选项（网关/超时）——普通直连无需动；agent 类型固定 REASONIX 不再暴露
-                OutlinedField("项目（servepool 网关多项目时，可选）", projectId) { projectId = it }
+                OutlinedField("项目（连的是多项目网关时可选，平时留空）", projectId) { projectId = it }
                 OutlinedField(stringResource(R.string.field_timeout), timeout) { timeout = it }
-                // C2 宿主侧命令：按表单值生成 serve 启动命令（端口取 baseUrl，默认 18789）
+                // C2 宿主侧命令：按表单值生成 serve 启动命令（端口取 baseUrl，默认 18789）。
+                // 这是给「电脑上没装桌面版、用命令行」的人用的进阶方式——加一句说明，
+                // 否则普通用户看到一串命令不知道是什么、该不该管。
                 val port = Regex(":(\\d+)").find(baseUrl)?.groupValues?.get(1) ?: "18789"
                 val cmd = "reasonix serve --addr 0.0.0.0:$port --auth token"
                 var copied by remember { mutableStateOf(false) }
                 val clipboard = LocalClipboardManager.current
                 val scope = rememberCoroutineScope()
                 Card(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    Row(
-                        Modifier.padding(start = 12.dp, top = 8.dp, bottom = 4.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp)) {
                         Text(
-                            cmd,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
+                            "进阶：电脑上没有桌面版时，可以在命令行运行下面这条命令来启动服务（装了桌面版可忽略）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        TextButton(onClick = {
-                            clipboard.setText(AnnotatedString(cmd))
-                            copied = true
-                            scope.launch {
-                                kotlinx.coroutines.delay(2000)
-                                copied = false
+                        Row(
+                            Modifier.padding(top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                cmd,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = {
+                                clipboard.setText(AnnotatedString(cmd))
+                                copied = true
+                                scope.launch {
+                                    kotlinx.coroutines.delay(2000)
+                                    copied = false
+                                }
+                            }) {
+                                Text(if (copied) "已复制 ✓" else "复制命令")
                             }
-                        }) {
-                            Text(if (copied) "已复制 ✓" else "复制命令")
                         }
                     }
                 }

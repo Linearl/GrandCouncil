@@ -52,6 +52,7 @@ import com.grandcouncil.remote.ui.sessions.SessionDetailScreen
 import com.grandcouncil.remote.ui.sessions.SessionDrawerContent
 import com.grandcouncil.remote.ui.wizard.WizardScreen
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 
@@ -81,6 +82,17 @@ fun MainScreen(
     var draftInitialInput by remember { mutableStateOf<String?>(null) }
     val appContext = LocalContext.current.applicationContext
     val prefs = remember { AppPreferences(appContext) }
+
+    // 是否已有连接；null=尚未读到（启动瞬间）。
+    // 空态页据此区分「首次使用」与「已配置但未选会话」——后者不该再提示去添加连接。
+    // 必须持续监听而不是启动时读一次：刚配置完第一条连接的那次启动里，
+    // 主界面会继续显示「还没有连接任何电脑」（20261127 实测）。
+    var hasConnection by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(Unit) {
+        ConnectionStore(appContext).profiles
+            .catch { emit(emptyList()) }
+            .collect { profiles -> hasConnection = profiles.isNotEmpty() }
+    }
 
     // C5 启动恢复：上次浏览位置（连接+会话）→ 自动进入；此后记录浏览位置。
     // 增强：一旦完成首条配置（存在任一 profile），开屏不再停留在空态——
@@ -186,10 +198,13 @@ fun MainScreen(
 
                         else -> ChatEmptyHint(
                             modifier = Modifier.padding(padding),
+                            // null（尚未读到连接）按「没有连接」显示，读到后立即纠正；避免启动瞬间闪一下错误文案
+                            hasConnection = hasConnection == true,
                             onAddConnection = {
                                 section = MainSection.WIZARD
                                 scope.launch { drawerState.close() }
                             },
+                            onOpenDrawer = { scope.launch { drawerState.open() } },
                         )
                     }
                 }
@@ -262,31 +277,51 @@ fun MainScreen(
     }
 }
 
-/** 未选会话时的主区提示（C4 空态：添加连接 / 使用指南） */
+/**
+ * 未选会话时的主区提示（C4 空态）。
+ * 两种形态：没有连接 → 引导去添加连接（首次使用）；已有连接 → 引导打开会话栏选会话，
+ * 不再提示「首次使用 / 添加连接」（已配置的用户看到那句会以为配置丢了）。
+ */
 @Composable
 private fun ChatEmptyHint(
     modifier: Modifier = Modifier,
+    hasConnection: Boolean = false,
     onAddConnection: () -> Unit = {},
+    onOpenDrawer: () -> Unit = {},
 ) {
     var showGuide by remember { mutableStateOf(false) }
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text("⚔", style = MaterialTheme.typography.displayMedium)
             Text(
-                "从左侧会话栏选择一个会话开始",
+                if (hasConnection) "从左侧会话栏选择一个会话开始"
+                else "还没有连接任何电脑",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp),
             )
-            Text(
-                "首次使用：打开会话栏 → 底部「向导」添加连接",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-            Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onAddConnection) { Text("➕ 添加连接") }
-                OutlinedButton(onClick = { showGuide = true }) { Text("📖 使用指南") }
+            if (hasConnection) {
+                Text(
+                    "点左上角 ☰ 或下方按钮打开会话栏",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onOpenDrawer) { Text("☰ 打开会话栏") }
+                    OutlinedButton(onClick = { showGuide = true }) { Text("📖 使用指南") }
+                }
+            } else {
+                Text(
+                    "先添加一个连接，才能看到电脑上的会话",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onAddConnection) { Text("➕ 添加连接") }
+                    OutlinedButton(onClick = { showGuide = true }) { Text("📖 使用指南") }
+                }
             }
         }
     }
@@ -295,17 +330,43 @@ private fun ChatEmptyHint(
             onDismissRequest = { showGuide = false },
             title = { Text("使用指南") },
             text = {
-                Text(
-                    "1. 电脑上运行：reasonix serve --addr 0.0.0.0:18789 --auth token\n" +
-                        "2. 手机「向导」添加连接（局域网/穿透均可）\n" +
-                        "3. 测试通过后保存，会话列表自动出现\n" +
-                        "4. 长按会话可左滑删除；审批会推送通知",
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                Column {
+                    // 连接方式以桌面版操作路径为主（GC 的目标用户装的是 Reasonix 桌面版）；
+                    // 命令行只作为「没有桌面版时」的进阶方式放在后面。
+                    // 第 1 步的前提：桌面版的「本地服务」是实验室里默认关闭的开关，
+                    // 关着时「集成与连接」下没有这个入口——新用户会在这里卡住，所以写进指南。
+                    GuideStep("1", "电脑上打开 Reasonix 桌面版 → 设置 → 实验室，在「资源治理」里把「本地服务」打开（已打开可跳过）。")
+                    GuideStep("2", "再到 设置 → 集成与连接 → 本地服务，开启「启用远程网关」。")
+                    GuideStep("3", "在同一页面点「复制连接」，得到一串地址和令牌。")
+                    GuideStep("4", "手机上点「添加连接」，把地址和令牌填进去（也可以扫码，或点「剪贴板」自动填入）。")
+                    GuideStep("5", "测试通过后保存，会话栏里就会出现这台电脑上的项目。点项目展开会话，点会话进入。")
+                    GuideStep("6", "会话如果正在电脑上使用，手机上先只能查看。点「获取所有权」后，还需要在电脑上弹出的提示里点「允许」（30 秒内），之后就可以在手机上输入。")
+                    GuideStep("7", "在会话栏里向左滑动可以删除会话。")
+                    Text(
+                        "没有装桌面版？也可以在电脑上用命令行启动服务：\nreasonix serve --addr 0.0.0.0:18789 --auth token",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
             },
             confirmButton = {
                 TextButton(onClick = { showGuide = false }) { Text("知道了") }
             },
         )
+    }
+}
+
+/** 使用指南里的一步：序号 + 说明 */
+@Composable
+private fun GuideStep(index: String, text: String) {
+    Row(Modifier.padding(vertical = 4.dp)) {
+        Text(
+            "$index.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(end = 8.dp),
+        )
+        Text(text, style = MaterialTheme.typography.bodySmall)
     }
 }

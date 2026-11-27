@@ -96,7 +96,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 .padding(padding)
                 .verticalScroll(rememberScrollState()),
         ) {
-            SectionTitle("主题配色（对标 Reasonix Desktop）")
+            SectionTitle("主题配色")
             ThemePreset.entries.forEach { preset ->
                 val (dark, light) = ReasonixPalettes.getValue(preset)
                 ThemeRow(
@@ -310,9 +310,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("新建会话选择 workspace", style = MaterialTheme.typography.bodyMedium)
+                    Text("新建会话时先选项目", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        if (experimentalNewSession) "「＋ 新建」先选设备与 workspace 再创建，创建后直接进入"
+                        if (experimentalNewSession) "「＋ 新建」先选设备与项目再创建，创建后直接进入"
                         else "默认关闭：「＋ 新建」保持原行为（在当前设备直接创建）",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -328,8 +328,10 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             SectionTitle("关于")
+            // 版本号取自安装包（versionName），不再手写；许可证与仓库 LICENSE / NOTICE 一致
+            val appVersion = remember(context) { appVersionName(context) }
             Text(
-                "GrandCouncil v0.1 · Apache-2.0\n主题配色对标 reasonix serve TUI（cli/theme.go 8 套主题）",
+                "GrandCouncil v$appVersion · AGPL-3.0",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
@@ -337,6 +339,12 @@ fun SettingsScreen(onBack: () -> Unit) {
         }
     }
 }
+
+/** 读取安装包里的 versionName（build.gradle.kts 的 versionName）；读取失败返回空串，界面显示为 v */
+private fun appVersionName(context: android.content.Context): String =
+    runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+    }.getOrDefault("")
 
 @Composable
 private fun SectionTitle(text: String) {

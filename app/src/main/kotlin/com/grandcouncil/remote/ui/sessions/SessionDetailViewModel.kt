@@ -17,6 +17,7 @@ import com.grandcouncil.remote.model.ToolCall
 import com.grandcouncil.remote.model.ToolCallStatus
 import com.grandcouncil.remote.repository.LeasePolicy
 import com.grandcouncil.remote.repository.SessionRepository
+import retrofit2.HttpException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,6 +65,14 @@ data class SessionDetailUiState(
     /** 释放所有权的一次性反馈消息（成功/失败；UI 消费后清空） */
     val releaseMessage: String? = null,
     val error: String? = null,
+    /**
+     * 操作失败的可见反馈（接管失败 / 发送失败 / 审批模式切换失败等），UI 以持续可见的提示条展示，
+     * 消费后调 [SessionDetailViewModel.clearActionNotice]。
+     *
+     * 与 [error] 分开：error 是「会话加载失败」用的，只在没有任何消息时才显示；
+     * 操作失败若也写进 error，在有历史消息的会话里用户完全看不到。
+     */
+    val actionNotice: String? = null,
     /** T7 上下文用量：(used, window) token；null=未加载/不可用 */
     val contextUsed: Int? = null,
     val contextWindow: Int? = null,
@@ -86,6 +95,10 @@ data class SessionDetailUiState(
     val queued: Boolean = false,
     /** 「接管」按钮进行中（POST /takeover-session 等待） */
     val takingOver: Boolean = false,
+    /** 本页内已成功获取所有权。会话快照 heldBy 不会变，界面与发送检查以这个为准（见 isHeldLocally） */
+    val acquiredHere: Boolean = false,
+    /** 正在等待桌面端确认：界面显示「请在电脑上点允许」（见 takeoverWaitingText） */
+    val takingOverNotice: Boolean = false,
     /** GC-22 远程附件：已物化的 @ref（非空=随下条消息发送；内容物化在 PC 端，无手机路径外泄） */
     val attachmentRef: String? = null,
     /** 附件上传中（fail-closed：true 时禁发） */
@@ -94,11 +107,11 @@ data class SessionDetailUiState(
     val attachmentError: String? = null,
 )
 
-/** 审批模式三档（对应 serve ask/auto/yolo） */
+/** 审批模式三档（对应 serve ask/auto/yolo）。label 只用于界面显示，wire 是发给 serve 的协议值——改 label 不影响协议 */
 enum class ApprovalMode(val wire: String, val label: String) {
     ASK("ask", "询问"),
     AUTO("auto", "自动"),
-    YOLO("yolo", "YOLO"),
+    YOLO("yolo", "放行"),
 }
 
 class SessionDetailViewModel(
@@ -143,7 +156,15 @@ class SessionDetailViewModel(
     fun load() {
         viewModelScope.launch {
             // 保留能力探测结果（任务 540）：load 全量重置不能抹掉入口显隐判定
-            _uiState.value = SessionDetailUiState(loading = true, childSessionAvailable = _uiState.value.childSessionAvailable)
+            // 保留「本页内的持有状态」（acquiredHere / ownershipReleased）：接管成功后紧接着就会调 load()，
+            // 全量重置会把它抹回去——20261127 第二版实测：接管返回 204 后界面仍只读，就是因为这个。
+            // 这两个字段描述的是「用户在本页做过的操作」，不属于「会话内容」，重新加载内容时不应丢。
+            _uiState.value = SessionDetailUiState(
+                loading = true,
+                childSessionAvailable = _uiState.value.childSessionAvailable,
+                acquiredHere = _uiState.value.acquiredHere,
+                ownershipReleased = _uiState.value.ownershipReleased,
+            )
             if (session == null) {
                 // 草稿模式（新建会话）：无历史，直接就绪
                 _uiState.value = _uiState.value.copy(loading = false)
@@ -219,13 +240,15 @@ class SessionDetailViewModel(
                     _uiState.value = _uiState.value.copy(
                         releasingOwnership = false,
                         ownershipReleased = true,
-                        releaseMessage = "已释放所有权，桌面端可立即重新获取",
+                        // 已交还：页面内「获取过」的记录同时作废，否则先获取再释放会被判成仍持有
+                        acquiredHere = false,
+                        releaseMessage = "已释放，电脑端可以继续使用这个会话",
                     )
                 }
                 .onFailure { e ->
                     _uiState.value = _uiState.value.copy(
                         releasingOwnership = false,
-                        releaseMessage = "释放失败：${e.message ?: "未知错误"}",
+                        actionNotice = "释放没有成功：${e.message ?: "未知错误"}",
                     )
                 }
         }
@@ -236,52 +259,81 @@ class SessionDetailViewModel(
         _uiState.value = _uiState.value.copy(releaseMessage = null)
     }
 
-    /** 显式接管会话（「接管」按钮触发；POST /p/<id>/takeover-session；成功后重载刷新 heldBy） */
+    /** 本机当前是否持有会话（页面内的获取/释放结果优先于进页面时的快照，见 isHeldLocally） */
+    private fun heldLocally(): Boolean = with(_uiState.value) {
+        isHeldLocally(session?.heldBy, acquiredHere, ownershipReleased)
+    }
+
+    /** 显式接管会话（「获取所有权」按钮触发；POST /p/<id>/takeover-session） */
     fun takeover() {
         val s = session ?: return
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(takingOver = true, error = null)
+            _uiState.value = _uiState.value.copy(takingOver = true, actionNotice = null, takingOverNotice = true)
             repository.takeoverSession(profile, profile.projectId, s)
                 .onSuccess {
-                    _uiState.value = _uiState.value.copy(takingOver = false)
+                    // 204 = 桌面端用户已点允许。记下「页面内已获取」，界面据此解锁输入——
+                    // 会话快照 heldBy 不会变，不能靠它（20261127 实测：成功后界面毫无变化）。
+                    _uiState.value = _uiState.value.copy(takingOver = false, acquiredHere = true)
                     load()
                 }
                 .onFailure { e ->
+                    // 失败原因走 actionNotice（可见）。原先写 error，而有历史消息时 error 不显示——
+                    // 用户点了「获取所有权」后界面毫无反应（20261127 实测），卡在无法输入。
                     _uiState.value = _uiState.value.copy(
                         takingOver = false,
-                        error = e.message ?: "接管失败（可能该会话被占用且未释放或 serve 不支持接管）",
+                        actionNotice = takeoverFailureMessage(e, httpErrorBody(e)),
                     )
                 }
         }
     }
 
     /** 显式「接管并发送」按钮路径（任务 36 Phase 0）：接管成功后若输入非空
-     *  连带发送；input 为空则仅完成接管（输入框随后启用）。接管失败只提示。 */
+     *  连带发送；input 为空则仅完成接管（输入框随后启用）。 */
     fun takeoverThenSend(text: String) {
         val s = session ?: return
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(takingOver = true, error = null)
+            _uiState.value = _uiState.value.copy(takingOver = true, actionNotice = null, takingOverNotice = true)
             repository.takeoverSession(profile, profile.projectId, s)
                 .onSuccess {
-                    _uiState.value = _uiState.value.copy(takingOver = false)
+                    _uiState.value = _uiState.value.copy(takingOver = false, acquiredHere = true)
                     load()
                     if (text.isNotBlank()) send(text)
                 }
                 .onFailure { e ->
                     _uiState.value = _uiState.value.copy(
                         takingOver = false,
-                        error = e.message ?: "接管失败（可能该会话被占用且未释放或 serve 不支持接管）",
+                        actionNotice = takeoverFailureMessage(e, httpErrorBody(e)),
+                        // 接管没成功，消息没发出去：文字放回输入框，不让用户白打一遍。
+                        // UI 层在调用前已把输入框清空，靠 restoreInput 回填。
+                        restoreInput = text.takeIf { it.isNotBlank() },
                     )
                 }
         }
     }
 
-    /** 切换工具审批模式（询问/自动/YOLO——避免工具调用被审批卡住） */
+    /** 接管失败时服务端给的错误说明（409 的具体原因在里面）；拿不到返回 null */
+    private fun httpErrorBody(e: Throwable): String? =
+        runCatching { (e as? HttpException)?.response()?.errorBody()?.string() }.getOrNull()
+
+    /**
+     * 切换工具审批模式（询问 / 自动 / 放行）。
+     *
+     * 先乐观更新界面，再通知服务端；通知失败时回滚到切换前的值并提示。
+     * 不回滚的话，界面显示的档位会和服务端实际生效的不一致——审批模式关系到「哪些操作
+     * 会自动放行」，这种不一致不能留。
+     */
     fun setApprovalMode(mode: ApprovalMode) {
-        _uiState.value = _uiState.value.copy(approvalMode = mode.wire)
+        val previous = _uiState.value.approvalMode
+        _uiState.value = _uiState.value.copy(approvalMode = mode.wire, actionNotice = null)
         viewModelScope.launch {
             repository.setApprovalMode(profile, mode.wire).onFailure {
-                _uiState.value = _uiState.value.copy(error = "切换审批模式失败")
+                // 仅当期间用户没有再切到别的档位时才回滚，避免覆盖更新的选择
+                if (_uiState.value.approvalMode == mode.wire) {
+                    _uiState.value = _uiState.value.copy(approvalMode = previous)
+                }
+                _uiState.value = _uiState.value.copy(
+                    actionNotice = "审批模式没有切换成功，已恢复为原来的设置",
+                )
             }
         }
     }
@@ -468,24 +520,33 @@ class SessionDetailViewModel(
         }
     }
 
-    /** 发送消息（T5 乐观插入：立即显示用户消息；失败移除并恢复输入框文本） */
-    fun send(text: String) {
+    /**
+     * 发送消息（T5 乐观插入：立即显示用户消息；失败移除并恢复输入框文本）。
+     *
+     * 返回 true = 已受理（请求已发出），调用方据此清空输入框；false = 被前置检查拦下，
+     * 消息没发出去，输入框的内容应原样保留（见 [sendPreflight]）。原先 UI 层在调用本函数
+     * 之前就无条件清空输入框，「附件上传中点发送」那一支的文字因此被静默丢弃。
+     */
+    fun send(text: String): Boolean {
         val raw = text.trim()
-        if (raw.isEmpty()) return
-        // 任务 538：发送建立在设备级所有权之上——快照非持有（或进入会话未接管）
-        // 时不发送，回填输入并明确引导接管。UI 层已有 readOnly + takeoverThenSend
-        // 显式路径，这里是会话快照陈旧（如租约过期）时的兜底。
-        if (!canSendBySnapshot(session?.heldBy)) {
-            _uiState.value = _uiState.value.copy(
-                restoreInput = raw,
-                error = "本设备未持有所有权，点「接管」获取所有权后再发送",
-            )
-            return
-        }
-        // GC-22 fail-closed：附件未物化（上传中）禁发；纯文本无附件不受影响
-        if (_uiState.value.attachmentUploading) {
-            _uiState.value = _uiState.value.copy(statusText = "图片上传中，请稍候…")
-            return
+        // 前置检查集中在 sendPreflight（纯函数，有验收矩阵测试）：
+        // 空文本 → 静默拦截；未持有所有权 → 拦截并提示（零网络请求，任务 36：接管只走显式按钮）；
+        // 附件上传中 → 拦截并提示稍候（GC-22 fail-closed）。
+        // 「是否持有」用实时状态（heldLocally），不是进页面时的快照——刚在本页接管成功后要能立刻发。
+        val heldNow = if (heldLocally()) HeldBy.ME else session?.heldBy
+        when (val pre = sendPreflight(raw, heldNow, _uiState.value.attachmentUploading)) {
+            is SendPreflight.Allowed -> Unit
+            is SendPreflight.Blocked -> {
+                if (!pre.silent) {
+                    // 走可见的操作反馈通道，而不是 error——error 只在没有任何消息时才显示，
+                    // 有历史的会话里写进去用户根本看不到。
+                    _uiState.value = _uiState.value.copy(
+                        actionNotice = pre.reason,
+                        restoreInput = if (pre.keepInput) raw else null,
+                    )
+                }
+                return false
+            }
         }
         viewModelScope.launch {
             val st = _uiState.value
@@ -526,16 +587,19 @@ class SessionDetailViewModel(
                 messages = _uiState.value.messages + userMsg,
                 error = null,
             )
-            runCatching {
-                repository.submit(profile, input)
-            }.onSuccess {
-                // 首帧反馈（文档 §1.2）：发送成功立即出现 assistant 占位（思考中…），不等 turn_started
-                _uiState.value = _uiState.value.copy(
-                    streaming = _uiState.value.streaming ?: StreamingMessage(),
-                    running = true,
-                    // GC-22：@ref 已随本条发送，清空待发附件
-                    attachmentRef = null,
-                )
+            // 发送结果 → 状态流转集中在 sendOutcome（纯函数，有测试钉住「失败必须进失败分支」）。
+            // 原先是 runCatching { repository.submit(...) }.onSuccess{}.onFailure{}：submit 返回的是 Result，
+            // 失败时「返回一个失败的 Result」而不抛异常，外层 runCatching 永远成功——服务端回 500/409
+            // 也被当成发送成功，onFailure 里的失败处理全是死代码。
+            // 20261127 实测：代理回 500，界面显示消息已发出并转圈「排队中」。
+            val outcome = sendOutcome(
+                result = repository.submit(profile, input),
+                state = _uiState.value,
+                optimisticMessageId = userMsg.id,
+                rawInput = raw,
+            )
+            _uiState.value = outcome.state
+            if (outcome.accepted) {
                 // 排队提示（§1.3）：4s 内无任何 SSE 事件 → 显示「排队中（服务正忙）…」
                 viewModelScope.launch {
                     kotlinx.coroutines.delay(4000)
@@ -548,14 +612,15 @@ class SessionDetailViewModel(
                         )
                     }
                 }
-            }.onFailure { e ->
-                // 失败：移除乐观消息 + 恢复输入框文本（UI 收到 restoreInput 后回填）
-                _uiState.value = _uiState.value.copy(
-                    messages = _uiState.value.messages.filterNot { it.id == userMsg.id },
-                    error = sendFailureMessage(e),
-                    restoreInput = raw,
-                )
             }
+        }
+        return true
+    }
+
+    /** UI 消费完操作反馈后清空（避免重复显示） */
+    fun clearActionNotice() {
+        if (_uiState.value.actionNotice != null) {
+            _uiState.value = _uiState.value.copy(actionNotice = null)
         }
     }
 
@@ -646,26 +711,38 @@ class SessionDetailViewModel(
     fun approve(approval: ApprovalEventDto, allow: Boolean, sessionScope: Boolean = false, persist: Boolean = false) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(pendingApproval = null)
-            runCatching {
-                repository.approve(
-                    profile,
-                    buildJsonObject {
-                        put("id", JsonPrimitive(approval.id))
-                        put("allow", JsonPrimitive(allow))
-                        if (sessionScope) put("session", JsonPrimitive(true))
-                        if (persist) put("persist", JsonPrimitive(true))
-                    },
-                )
-            }.onFailure {
-                _uiState.value = _uiState.value.copy(error = "审批提交失败")
-            }
+            // 对 Result 直接做 fold（不要再用 runCatching 包一层——approve 返回的是 Result，失败不抛异常，
+            // 包一层后失败会被吞掉：服务端没收到/拒绝时界面也当作已处理，审批卡片却已经消失了。
+            // 用户点了「拒绝」却没拒成功，原先不会有任何提示。同机制的 submit() 见 sendOutcome。）
+            repository.approve(
+                profile,
+                buildJsonObject {
+                    put("id", JsonPrimitive(approval.id))
+                    put("allow", JsonPrimitive(allow))
+                    if (sessionScope) put("session", JsonPrimitive(true))
+                    if (persist) put("persist", JsonPrimitive(true))
+                },
+            ).fold(
+                onSuccess = { },
+                onFailure = {
+                    _uiState.value = _uiState.value.copy(
+                        actionNotice = if (allow) "允许没有提交成功，请重试" else "拒绝没有提交成功——这一步可能仍然在等待你的决定，请重试",
+                    )
+                },
+            )
         }
     }
 
     /** 中止当前回合（POST /cancel） */
     fun cancel() {
         viewModelScope.launch {
-            runCatching { repository.cancel(profile) }
+            // 原先 runCatching { repository.cancel(profile) } 的结果没被使用：停止失败时没有任何反馈。
+            repository.cancel(profile).fold(
+                onSuccess = { },
+                onFailure = {
+                    _uiState.value = _uiState.value.copy(actionNotice = "停止没有成功，请重试")
+                },
+            )
         }
     }
 }

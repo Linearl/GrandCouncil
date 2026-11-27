@@ -50,4 +50,38 @@ class LeasePolicyTest {
     fun `最大重连尝试为3次（与后台监听既有行为一致）`() {
         assertEquals(3, LeasePolicy.MAX_RECONNECT_ATTEMPTS)
     }
+
+    // ---- 接管请求超时 vs 桌面端确认窗口（20261127 实测的跨端不匹配）----
+    // 桌面端收到接管请求后弹窗请用户确认，等 30 秒；连接配置的超时只有 10~20 秒，
+    // GC 会先放弃——用户永远等不到电脑上的「允许」。这里钉死：接管超时必须盖过确认窗口。
+
+    @Test
+    fun `桌面端确认窗口为30秒`() {
+        assertEquals(30_000L, LeasePolicy.DESKTOP_CONFIRM_WINDOW_MS)
+    }
+
+    @Test
+    fun `接管请求超时覆盖桌面端确认窗口并留余量`() {
+        assertTrue(LeasePolicy.isTakeoverTimeoutSafe())
+        assertTrue("至少留 5 秒网络余量", LeasePolicy.TAKEOVER_MIN_TIMEOUT_MS >= LeasePolicy.DESKTOP_CONFIRM_WINDOW_MS + 5_000L)
+    }
+
+    @Test
+    fun `接管超时短于桌面端确认窗口判为不安全`() {
+        assertFalse(LeasePolicy.isTakeoverTimeoutSafe(timeoutMs = 20_000L))
+        assertFalse(LeasePolicy.isTakeoverTimeoutSafe(timeoutMs = 30_000L))
+        assertFalse(LeasePolicy.isTakeoverTimeoutSafe(timeoutMs = 34_999L))
+    }
+
+    @Test
+    fun `接管有效超时取连接配置与专属下限的较大者`() {
+        // 连接默认 10 秒（编辑器）/ 20 秒（向导）→ 抬到下限
+        assertEquals(LeasePolicy.TAKEOVER_MIN_TIMEOUT_MS, LeasePolicy.takeoverTimeoutMs(10_000L))
+        assertEquals(LeasePolicy.TAKEOVER_MIN_TIMEOUT_MS, LeasePolicy.takeoverTimeoutMs(20_000L))
+        // 用户自己配得更长 → 尊重用户配置，不缩短
+        assertEquals(60_000L, LeasePolicy.takeoverTimeoutMs(60_000L))
+        // 非法值（0 / 负数）→ 也抬到下限，不产生非法超时
+        assertEquals(LeasePolicy.TAKEOVER_MIN_TIMEOUT_MS, LeasePolicy.takeoverTimeoutMs(0L))
+        assertEquals(LeasePolicy.TAKEOVER_MIN_TIMEOUT_MS, LeasePolicy.takeoverTimeoutMs(-5L))
+    }
 }

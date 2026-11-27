@@ -9,6 +9,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -55,6 +57,10 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -91,6 +97,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalFocusManager
@@ -173,6 +183,11 @@ fun SessionDetailScreen(
     val listState = rememberLazyListState()
     // 历史消息按 turn 聚合：同一轮多工具过程合并为 ProcessCard（避免逐条平铺）
     val grouped = remember(state.messages) { groupMessages(state.messages) }
+    // 当前是否只能查看（本机未持有会话）。以页面内的实时结果为准：在本页刚接管成功就不再只读。
+    // 原先各处直接读 session.heldBy——那是进页面时的快照，接管成功后不会变（20261127 实测）。
+    val readOnly = session != null && !isHeldLocally(session.heldBy, state.acquiredHere, state.ownershipReleased)
+    // 正在等待电脑前的用户确认接管
+    val waitingDesktopConfirm = state.takingOverNotice && state.takingOver
     // 点击消息区空白收起软键盘
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -185,6 +200,19 @@ fun SessionDetailScreen(
         state.releaseMessage?.let { msg ->
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             viewModel.clearReleaseMessage()
+        }
+    }
+
+    // 操作失败的可见反馈（接管失败 / 发送失败 / 审批模式切换失败）。
+    // 用 Snackbar 而不是 Toast：它会停留在输入栏上方直到用户看过（可手动关），
+    // 不会像 Toast 那样几秒后自己消失、也不受系统对后台应用 Toast 的限制。
+    val actionNoticeHost = remember { SnackbarHostState() }
+    LaunchedEffect(state.actionNotice) {
+        state.actionNotice?.let { msg ->
+            // 先清掉上一条，避免连续失败时排队堆积
+            actionNoticeHost.currentSnackbarData?.dismiss()
+            actionNoticeHost.showSnackbar(msg, duration = SnackbarDuration.Long)
+            viewModel.clearActionNotice()
         }
     }
 
@@ -238,14 +266,16 @@ fun SessionDetailScreen(
 
     Scaffold(
         modifier = modifier,
+        snackbarHost = { SnackbarHost(actionNoticeHost) },
         topBar = {
             TopAppBar(
                 title = {
                     Text(session?.title ?: "新会话", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
                 actions = {
-                    if (session?.heldBy == HeldBy.OTHER) {
-                        // 只读标识（接管入口在页面中心，避免顶部与中心重复）
+                    if (readOnly) {
+                        // 只读标识。原先这里写的是 session?.heldBy == OTHER——进页面时的快照；
+                        // 本页接管成功后快照不变，标识会一直挂着。
                         Text(
                             "🔒 只读",
                             style = MaterialTheme.typography.labelSmall,
@@ -253,12 +283,12 @@ fun SessionDetailScreen(
                             modifier = Modifier.padding(end = 8.dp),
                         )
                     } else if (session != null && !state.ownershipReleased) {
-                        // GC（serve 侧）持有或 FREE：提供显式释放入口
+                        // 本机持有：提供显式交还入口。
                         TextButton(
                             onClick = { viewModel.releaseOwnership() },
                             enabled = !state.releasingOwnership,
                         ) {
-                            Text(if (state.releasingOwnership) "释放中…" else "释放所有权")
+                            Text(if (state.releasingOwnership) "交还中…" else "交还给电脑")
                         }
                     }
                     // 右上角「新建对话」（对标 rikkahub New Message）：进入空白新会话草稿
@@ -409,25 +439,43 @@ fun SessionDetailScreen(
                     SuggestionRow(
                         suggestions = suggestions,
                         onPick = { s ->
-                            viewModel.send(s)
-                            input = ""
+                            // 建议文本来自本地规则，不在输入框里；被拦下时把它放进输入框，
+                            // 这样用户能看到是什么被拦了、原因提示也对得上（而不是一条没有来源的报错）
+                            if (!viewModel.send(s)) {
+                                input = state.restoreInput ?: s
+                            }
                         },
+                    )
+                }
+                // 等待电脑前的人确认接管：原先这十几秒里按钮只写「获取中…」，
+                // 用户不知道其实需要去电脑上点一下「允许」（20261127 桌面端日志实证）。
+                if (waitingDesktopConfirm) {
+                    Text(
+                        takeoverWaitingText(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.tertiaryContainer)
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
                     )
                 }
                 InputBar(
                     input = input,
                     running = state.running,
-                    // 任务 36 Phase 0：GC 连上默认只读——非 GC 持有（FREE 或
-                    // 桌面占用）输入禁用，发送按钮显式「接管并发送」。
-                    readOnly = session != null && session.heldBy != HeldBy.ME,
+                    // 任务 36 Phase 0：GC 连上默认只读——本机未持有（空闲或
+                    // 电脑端占用）时输入禁用，发送按钮显式「接管并发送」。
+                    readOnly = readOnly,
                     onInput = { input = it },
                     onSend = {
-                        if (session != null && session.heldBy != HeldBy.ME) {
+                        // 受理才清空输入框。被前置检查拦下时（图片上传中 / 未持有所有权），
+                        // 文字留在原地——原来是无条件清空，拦截那几支的文字会被静默丢掉。
+                        // takeoverThenSend 是异步的，接管失败时由 ViewModel 通过 restoreInput 把文字放回来。
+                        if (readOnly) {
                             viewModel.takeoverThenSend(input)
-                        } else {
-                            viewModel.send(input)
+                        } else if (viewModel.send(input)) {
+                            input = ""
                         }
-                        input = ""
                     },
                     onStop = { viewModel.cancel() },
                     webSearchEnabled = state.webSearchEnabled,
@@ -450,7 +498,7 @@ fun SessionDetailScreen(
                     voiceSlot = {
                         VoiceInputButton(
                             onResult = { text -> input = if (input.isBlank()) text else "$input $text" },
-                            readOnly = session != null && session.heldBy != HeldBy.ME,
+                            readOnly = readOnly,
                         )
                     },
                 )
@@ -468,13 +516,15 @@ fun SessionDetailScreen(
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            if (session?.heldBy == HeldBy.OTHER) {
+            // 只在「电脑端正在使用」时显示这条说明（实时判断）。空闲会话不显示——
+            // 页面中央已有「获取所有权」入口，两边重复；文案也不再写「显式点击/系统不会夺取」这类实现口吻。
+            if (readOnly && session.heldBy == HeldBy.OTHER && !state.acquiredHere) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        "该会话正在桌面端使用，当前只读查看。接管须显式点击（「获取所有权」或输入栏「接管」），系统不会自动夺取。",
+                        "电脑端正在使用这个会话，手机上暂时只能查看。",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
@@ -490,7 +540,13 @@ fun SessionDetailScreen(
                 state.error != null && state.messages.isEmpty() && state.streaming == null -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(state.error!!, color = MaterialTheme.colorScheme.error)
+                            // 原先直接显示异常原文（如「HTTP 400 Bad Request」），用户看不懂。
+                            Text(
+                                loadFailureText(state.error!!),
+                                color = MaterialTheme.colorScheme.error,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 32.dp),
+                            )
                             TextButton(onClick = { viewModel.load() }) { Text("重试") }
                         }
                     }
@@ -577,13 +633,15 @@ fun SessionDetailScreen(
                                 Text("↓")
                             }
                         }
-                        // 中心所有权按钮：桌面使用中→获取所有权；GC 已持有→释放所有权。
-                        // 进会话默认只读（任务 36：接管只走显式按钮，
-                        // send() 不再隐式获取）。释放后隐藏。
+                        // 中心所有权卡片：本机未持有→「获取所有权」；本机已持有→「释放所有权」。
+                        // 任务 36：接管只走显式按钮，send() 不隐式获取。释放后隐藏。
+                        // 20261127 只改了判断依据：原先是「非已释放就显示」并读进页面时的会话快照，
+                        // 接管成功后快照不变，卡片内容和输入框都不会变（实测）。现在「是否已持有」
+                        // 用页面内的实时结果（readOnly）。
+                        // 卡片本身的去留、整卡可点是否保留，属于设计调整（见问题文档 1b），这里不动。
                         if (!state.ownershipReleased && session != null) {
-                            val held = session.heldBy
-                            val isHeldByMe = held == HeldBy.ME
-                            val isOther = held == HeldBy.OTHER
+                            val isHeldByMe = !readOnly
+                            val isOther = !isHeldByMe && session.heldBy == HeldBy.OTHER && !state.acquiredHere
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Card(
                                     onClick = {
@@ -601,15 +659,15 @@ fun SessionDetailScreen(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
                                         Text(
-                                            if (isOther) "🔒 只读查看（桌面端使用中）"
-                                            else if (isHeldByMe) "✓ 已获得所有权"
+                                            if (isOther) "🔒 只读查看（电脑端使用中）"
+                                            else if (isHeldByMe) "✓ 已在手机上使用"
                                             else "🔓 空闲会话",
                                             style = MaterialTheme.typography.titleSmall,
                                         )
                                         Text(
-                                            if (isOther) "该会话正在桌面端使用，当前只读；点击按钮获取所有权"
-                                            else if (isHeldByMe) "桌面端已释放；点击可重新释放给桌面端"
-                                            else "该会话空闲；点击获取所有权即可使用",
+                                            if (isOther) "电脑端正在使用这个会话。点下方按钮，并在电脑上点「允许」后即可在手机上输入"
+                                            else if (isHeldByMe) "点按钮可交还给电脑端"
+                                            else "这个会话现在没人使用。点下方按钮后即可在手机上输入",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.padding(top = 4.dp),
@@ -624,9 +682,9 @@ fun SessionDetailScreen(
                                         ) {
                                             Text(
                                                 when {
-                                                    state.takingOver -> "获取中…"
-                                                    state.releasingOwnership -> "释放中…"
-                                                    isHeldByMe -> "释放所有权"
+                                                    state.takingOver -> "正在等待电脑确认…"
+                                                    state.releasingOwnership -> "交还中…"
+                                                    isHeldByMe -> "交还给电脑"
                                                     else -> "获取所有权"
                                                 },
                                             )
@@ -722,14 +780,80 @@ private fun VoiceInputButton(
     }
 }
 
-/** 底部输入栏：普通态=输入框+发送；busy 态=Stop 键（输入清空时）；语音听写按钮插槽。
- *  质感：半透明圆角容器 + 1dp 描边 + 阴影；键盘弹出时底部两角变直角贴合 IME。 */
-@OptIn(ExperimentalLayoutApi::class)
 /**
- * 底部输入区（两行，用户拍板）：
+ * 输入栏工具行的小按钮（联网 / 思考档位 / 审批模式 / 图片）。
+ *
+ * 原先这四个是 `Box(pointerInput { detectTapGestures(...) }) { Text("🌐") }`：语义树里只是
+ * 一个不可点击的 TextView，读屏软件读不出「按钮」、也无法操作；触控区只有 30dp。
+ * 这里统一成带语义的按钮——[emoji] 照旧显示，外层保证 48dp 触控区（与同行的语音按钮一致），
+ * 并向无障碍服务描述「是什么 + 当前状态」。点击 / 长按行为与原来相同。
+ *
+ * @param emoji 显示用的字符
+ * @param label 无障碍名称，如「联网搜索」
+ * @param stateDescription 当前状态，如「已开启」；为空则不附加
+ * @param enabled 为 false 时按钮不可点（仍可见）
+ * @param background 圆形底色的颜色，透明表示无底色
+ * @param contentColor emoji 的颜色（联网开关开启时会变成主题色，保留这个效果）
+ * @param contentAlpha emoji 的不透明度
+ * @param content 可选，替换 emoji 的自定义内容（图片按钮上传中显示转圈用）
+ * @param onClick 点击
+ * @param onLongClick 长按
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ToolEmojiButton(
+    emoji: String,
+    label: String,
+    stateDescription: String,
+    enabled: Boolean,
+    background: Color,
+    contentColor: Color = Color.Unspecified,
+    contentAlpha: Float,
+    content: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    // 顺序有讲究：48dp 的最小触控区在最外层，点击与语义紧跟其后——这样可点击、可被读屏识别的
+    // 节点就是 48dp 那一层；30dp 的圆底色放在内层子节点上，只管外观。
+    // （如果写成 minimumInteractiveComponentSize().size(30.dp).combinedClickable()，
+    //   可点击的仍是内层 30dp，外面那圈点不到。）
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .semantics {
+                // 文件里的 Role 是消息角色枚举（model.Role），这里的按钮角色用全限定名，避免撞名
+                role = androidx.compose.ui.semantics.Role.Button
+                contentDescription = if (stateDescription.isEmpty()) label else "$label，$stateDescription"
+                if (!enabled) disabled()
+            }
+            .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(30.dp).background(background, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (content != null) {
+                content()
+            } else {
+                Text(
+                    emoji,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = contentColor,
+                    modifier = Modifier.alpha(contentAlpha),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 输入栏（两行，用户拍板）：
  * 工具行 = 🌐 联网 + 💭 思考 + ⚡ 审批模式（权限控制）+ 🎤 语音；
  * 输入行 = 输入框 + 发送/Stop 键独立占一行。
+ * 质感：半透明圆角容器 + 1dp 描边 + 阴影；键盘弹出时底部两角变直角贴合 IME。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InputBar(
     input: String,
@@ -789,102 +913,74 @@ private fun InputBar(
                     animationSpec = tween(200),
                     label = "webBg",
                 )
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .background(webBg, CircleShape)
-                        .pointerInput(webSearchEnabled, readOnly) {
-                            detectTapGestures(
-                                onTap = { if (!readOnly) onToggleWebSearch() },
-                                onLongPress = {
-                                    Toast.makeText(
-                                        context,
-                                        if (webSearchEnabled) "联网已开启" else "联网已关闭（长按无效仅提示）",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                },
-                            )
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "🌐",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = webColor,
-                        modifier = Modifier.alpha(if (webSearchEnabled) 1f else 0.55f),
-                    )
-                }
+                ToolEmojiButton(
+                    emoji = "🌐",
+                    label = "联网搜索",
+                    stateDescription = if (webSearchEnabled) "已开启" else "已关闭",
+                    enabled = !readOnly,
+                    background = webBg,
+                    contentColor = webColor,
+                    contentAlpha = if (webSearchEnabled) 1f else 0.55f,
+                    onClick = { onToggleWebSearch() },
+                    onLongClick = {
+                        Toast.makeText(
+                            context,
+                            if (webSearchEnabled) "联网已开启" else "联网已关闭（长按无效仅提示）",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                )
                 // 思考档位（文档 §2.4）：只留图标，长按提示当前档位；服务不支持时置灰
-                Box(
-                    modifier = Modifier
-                        .height(30.dp)
-                        .widthIn(min = 30.dp)
-                        .background(
-                            when {
-                                effortUnsupported -> MaterialTheme.colorScheme.surfaceVariant
-                                effortLabel != "自动" -> MaterialTheme.colorScheme.tertiaryContainer
-                                else -> Color.Transparent
-                            },
-                            CircleShape,
-                        )
-                        .pointerInput(effortLabel, effortUnsupported, readOnly) {
-                            detectTapGestures(
-                                onTap = { if (!readOnly && !effortUnsupported) onOpenEffort() },
-                                onLongPress = {
-                                    Toast.makeText(
-                                        context,
-                                        if (effortUnsupported) "此服务不支持思考档位" else "思考档位：$effortLabel（轻/高/超重）",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                },
-                            )
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "💭",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.alpha(if (effortUnsupported) 0.4f else 1f),
-                    )
-                }
+                ToolEmojiButton(
+                    emoji = "💭",
+                    label = "思考档位",
+                    stateDescription = if (effortUnsupported) "此服务不支持" else effortLabel,
+                    enabled = !readOnly && !effortUnsupported,
+                    background = when {
+                        effortUnsupported -> MaterialTheme.colorScheme.surfaceVariant
+                        effortLabel != "自动" -> MaterialTheme.colorScheme.tertiaryContainer
+                        else -> Color.Transparent
+                    },
+                    contentAlpha = if (effortUnsupported) 0.4f else 1f,
+                    onClick = { onOpenEffort() },
+                    onLongClick = {
+                        Toast.makeText(
+                            context,
+                            if (effortUnsupported) "此服务不支持思考档位" else "思考档位：$effortLabel（轻/高/超重）",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                )
                 // 审批模式（权限控制）：⚡ 只留图标，长按提示当前档位，点击弹菜单
                 val currentMode = ApprovalMode.entries.firstOrNull { it.wire == approvalMode } ?: ApprovalMode.ASK
                 var modeMenu by remember { mutableStateOf(false) }
+                // 外层 Box 是 DropdownMenu 的锚点，保留
                 Box {
-                    Box(
-                        modifier = Modifier
-                            .height(30.dp)
-                            .widthIn(min = 30.dp)
-                            .background(
-                                if (currentMode == ApprovalMode.YOLO) {
-                                    MaterialTheme.colorScheme.errorContainer
-                                } else if (currentMode == ApprovalMode.AUTO) {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                } else {
-                                    Color.Transparent
-                                },
-                                CircleShape,
-                            )
-                            .pointerInput(currentMode, readOnly) {
-                                detectTapGestures(
-                                    onTap = { if (!readOnly) modeMenu = true },
-                                    onLongPress = {
-                                        Toast.makeText(
-                                            context,
-                                            "审批模式：${currentMode.label}",
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    },
-                                )
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            "⚡",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.alpha(if (readOnly) 0.4f else 1f),
-                        )
-                    }
+                    ToolEmojiButton(
+                        emoji = "⚡",
+                        label = "审批模式",
+                        // 把三档说成用户能懂的话，而不是内部叫法
+                        stateDescription = when (currentMode) {
+                            ApprovalMode.ASK -> "询问，每个操作先征求允许"
+                            ApprovalMode.AUTO -> "自动，工具调用自动批准"
+                            ApprovalMode.YOLO -> "放行，全部自动通过不再询问"
+                        },
+                        enabled = !readOnly,
+                        background = when (currentMode) {
+                            ApprovalMode.YOLO -> MaterialTheme.colorScheme.errorContainer
+                            ApprovalMode.AUTO -> MaterialTheme.colorScheme.secondaryContainer
+                            else -> Color.Transparent
+                        },
+                        contentAlpha = if (readOnly) 0.4f else 1f,
+                        onClick = { modeMenu = true },
+                        onLongClick = {
+                            Toast.makeText(
+                                context,
+                                "审批模式：${currentMode.label}",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        },
+                    )
                     DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
                         ApprovalMode.entries.forEach { mode ->
                             DropdownMenuItem(
@@ -912,50 +1008,43 @@ private fun InputBar(
                 }
                 Spacer(Modifier.weight(1f))
                 // GC-22 图片附件：📷 选图→上传拿 @ref；上传中转圈，就绪后高亮
-                Box(
-                    modifier = Modifier
-                        .height(30.dp)
-                        .widthIn(min = 30.dp)
-                        .background(
-                            when {
-                                attachmentUploading -> Color.Transparent
-                                attachmentRef != null -> MaterialTheme.colorScheme.primaryContainer
-                                else -> Color.Transparent
-                            },
-                            CircleShape,
-                        )
-                        .pointerInput(attachmentUploading, readOnly) {
-                            detectTapGestures(
-                                onTap = { if (!readOnly && !attachmentUploading) onPickImage() },
-                                onLongPress = {
-                                    Toast.makeText(
-                                        context,
-                                        when {
-                                            attachmentUploading -> "图片上传中…"
-                                            attachmentRef != null -> "图片已就绪，随下条消息发送"
-                                            else -> "选择图片（上传后随消息发送）"
-                                        },
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                },
+                ToolEmojiButton(
+                    emoji = "📷",
+                    label = "添加图片",
+                    stateDescription = when {
+                        attachmentUploading -> "上传中"
+                        attachmentRef != null -> "已就绪，随下一条消息发送"
+                        else -> ""
+                    },
+                    enabled = !readOnly && !attachmentUploading,
+                    background = when {
+                        attachmentUploading -> Color.Transparent
+                        attachmentRef != null -> MaterialTheme.colorScheme.primaryContainer
+                        else -> Color.Transparent
+                    },
+                    contentAlpha = if (attachmentRef != null) 1f else if (readOnly) 0.4f else 0.7f,
+                    content = if (attachmentUploading) {
+                        {
+                            CircularProgressIndicator(
+                                Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary,
                             )
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (attachmentUploading) {
-                        CircularProgressIndicator(
-                            Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    } else {
-                        Text(
-                            "📷",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.alpha(if (attachmentRef != null) 1f else if (readOnly) 0.4f else 0.7f),
-                        )
-                    }
-                }
+                        }
+                    } else null,
+                    onClick = { onPickImage() },
+                    onLongClick = {
+                        Toast.makeText(
+                            context,
+                            when {
+                                attachmentUploading -> "图片上传中…"
+                                attachmentRef != null -> "图片已就绪，随下条消息发送"
+                                else -> "选择图片（上传后随消息发送）"
+                            },
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                )
                 // 语音听写（工具行右侧）
                 voiceSlot()
             }
@@ -971,7 +1060,7 @@ private fun InputBar(
                     placeholder = {
                         Text(
                             when {
-                                readOnly -> "非 GC 持有 · 点「接管并发送」显式接管"
+                                readOnly -> "点右侧「接管」后即可在此输入"
                                 webSearchEnabled -> "🌐 已开启联网 · 回复或输入指令…"
                                 else -> "回复或输入指令…"
                             },
@@ -1536,7 +1625,7 @@ private fun ApprovalCard(approval: ApprovalEventDto, viewModel: SessionDetailVie
             }
             if (sensitive) {
                 Text(
-                    "敏感操作（记忆/计划/沙箱），即使 YOLO 模式也需显式审批",
+                    "敏感操作（涉及记忆 / 计划 / 沙箱）始终需要你确认，不受审批模式影响",
                     style = MaterialTheme.typography.labelSmall,
                     color = ReasonixColors.err,
                     modifier = Modifier.padding(top = 2.dp),

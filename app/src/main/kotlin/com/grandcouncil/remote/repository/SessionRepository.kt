@@ -72,11 +72,19 @@ class SessionRepository {
         }
 
     /** 显式获取所有权（任务 538：唯一的 acquire 入口，设备级语义——桌面弹窗确认后
-     *  serve 代持锁，from=device_id 驱动桌面端只读切换；保留 /takeover-session 端点） */
+     *  serve 代持锁，from=device_id 驱动桌面端只读切换；保留 /takeover-session 端点）
+     *
+     *  用专属超时（[LeasePolicy.takeoverTimeoutMs]）：这个请求要等电脑前的用户在弹窗里确认，
+     *  桌面端最多等 30 秒；沿用连接配置的 10~20 秒会比它先放弃，见 LeasePolicy 的说明。 */
     suspend fun takeoverSession(profile: ConnectionProfile, projectId: String?, session: RemoteSession): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                HttpClientFactory.createApi(profile.copy(projectId = projectId)).takeoverSession(
+                HttpClientFactory.createApi(
+                    profile.copy(
+                        projectId = projectId,
+                        timeoutMs = LeasePolicy.takeoverTimeoutMs(profile.timeoutMs),
+                    ),
+                ).takeoverSession(
                     buildJsonObject {
                         put("name", JsonPrimitive(session.id))
                         // 任务 36：from = 本设备 id —— serve 接管成功后据此

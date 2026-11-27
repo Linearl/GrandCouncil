@@ -7,6 +7,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -70,10 +71,12 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.grandcouncil.remote.R
 import com.grandcouncil.remote.api.dto.ProjectEntryDto
 import com.grandcouncil.remote.connection.ConnectionProfile
 import com.grandcouncil.remote.connection.ConnectionStore
@@ -512,13 +515,13 @@ private fun NewSessionDialog(
     )
 }
 
-/** 新建失败文案（区分忙/路由缺失/虚拟区，其余原样透出） */
+/** 新建失败文案（区分忙/路由缺失/虚拟区，其余原样透出）。用用户能懂的说法，不出现 workspace / 网关等内部词 */
 private fun newSessionErrorText(e: Throwable): String {
     val msg = e.message ?: "未知错误"
     return when {
         msg.contains("409") -> "服务正忙（回合运行中），请稍后再试"
-        msg.contains("501") -> "该 workspace 不支持新建（只读虚拟区）"
-        msg.contains("404") -> "该 workspace 路由不存在（网关未含此项目或旧版网关）"
+        msg.contains("501") -> "这个项目不支持在这里新建会话"
+        msg.contains("404") -> "找不到这个项目（电脑端可能没有它，或服务版本过旧）"
         else -> "新建失败：$msg"
     }
 }
@@ -748,6 +751,13 @@ private fun DeviceProjectList(
                     groupProjects.forEach { project ->
                         val key = "${profile.id}:${project.id}"
                         val expanded = state.expandedProject == key
+                        // D9（20261127）：实例 stopped 时服务端对 /sessions 的请求不返回，会一直挂到
+                        // 45s 超时（实测 16/16）。/manifest 已经带了 state，所以在行上标出「未运行」。
+                        // 是否因此跳过请求由 ViewModel.loadProjectSessions 统一判断（单一入口）；
+                        // 这里只用它的结果：state.notRunningExpanded 里有这个 key = 没发请求就展开了。
+                        // 已经加载过会话的（比如之前运行时展开过）不算未运行——缓存的历史会话照常可见。
+                        val cachedSessions = state.sessionsByProject[key]
+                        val notRunningMark = project.state == ProjectEntryDto.STATE_STOPPED && cachedSessions == null
                         item(key = "project-${key}") {
                             val color = projectColor(project.color)
                             Row(
@@ -765,6 +775,20 @@ private fun DeviceProjectList(
                                     style = MaterialTheme.typography.bodyLarge,
                                     modifier = Modifier.padding(start = 8.dp).weight(1f),
                                 )
+                                if (notRunningMark) {
+                                    Text(
+                                        stringResource(R.string.sessions_project_not_running),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .padding(end = 6.dp)
+                                            .background(
+                                                MaterialTheme.colorScheme.surfaceVariant,
+                                                RoundedCornerShape(4.dp),
+                                            )
+                                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                                    )
+                                }
                                 Text(
                                     if (expanded) "▾" else "▸",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -772,10 +796,19 @@ private fun DeviceProjectList(
                             }
                         }
                         if (expanded) {
-                            val keySessions = state.sessionsByProject[key].orEmpty()
+                            val keySessions = cachedSessions.orEmpty()
                             val loadError = projectErrors[key]
                             val isLoading = key in state.sessionsLoading
-                            if (loadError != null) {
+                            if (key in state.notRunningExpanded) {
+                                item(key = "sess-stopped-${key}") {
+                                    Text(
+                                        stringResource(R.string.sessions_project_not_running_hint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+                                    )
+                                }
+                            } else if (loadError != null) {
                                 item(key = "sess-error-${key}") {
                                     Text(
                                         "⚠ 加载会话失败：$loadError",

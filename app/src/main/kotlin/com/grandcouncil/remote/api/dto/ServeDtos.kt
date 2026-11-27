@@ -13,13 +13,21 @@ data class ProjectEntryDto(
     val id: String,
     val name: String = "",
     val root: String = "",
-    /** stopped | starting | running | degraded | failed */
-    val state: String = "stopped",
+    /** stopped | starting | running | degraded | failed —— 取值见下方 STATE_* 常量 */
+    val state: String = STATE_STOPPED,
     val color: String = "",
     val group: String = "",
     val sessions: Int? = null,
     val err: String? = null,
-)
+) {
+    companion object {
+        const val STATE_STOPPED = "stopped"
+        const val STATE_STARTING = "starting"
+        const val STATE_RUNNING = "running"
+        const val STATE_DEGRADED = "degraded"
+        const val STATE_FAILED = "failed"
+    }
+}
 
 /** GET /sessions 响应元素（serve.go:1477 sessionEntry） */
 @Serializable

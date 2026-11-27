@@ -22,6 +22,35 @@ object LeasePolicy {
     const val MAX_RECONNECT_ATTEMPTS = 3
 
     /**
+     * 桌面端收到接管请求后，会弹窗请电脑前的用户确认，最多等这么久；无人应答按拒绝处理，
+     * 回 409。数值对齐 reasonix 的 agent.SessionTakeoverYieldWindow（30s）——桌面端改了这里要跟。
+     * 实测依据（20261127，桌面端日志）：请求进来 → 30.0 秒后「prompt timed out, refusing」。
+     */
+    const val DESKTOP_CONFIRM_WINDOW_MS = 30_000L
+
+    /**
+     * 接管请求的最小超时。
+     *
+     * 原先接管请求直接用连接配置的 timeoutMs（编辑器默认 10s、向导创建的 20s），比桌面端的
+     * 30 秒确认窗口短——电脑前的人还没来得及点「允许」，手机这边已经超时放弃了。
+     * 接管是「等另一个人做决定」的请求，必须给足窗口再加网络余量。
+     */
+    const val TAKEOVER_MIN_TIMEOUT_MS = 40_000L
+
+    /** 接管请求实际使用的超时：连接配置与 [TAKEOVER_MIN_TIMEOUT_MS] 取较大者（用户配得更长时不缩短） */
+    fun takeoverTimeoutMs(connectionTimeoutMs: Long): Long =
+        maxOf(connectionTimeoutMs, TAKEOVER_MIN_TIMEOUT_MS)
+
+    /**
+     * 不变式：接管超时必须盖过桌面端确认窗口并至少留 5 秒余量，否则手机永远等不到「允许」。
+     * 违反即返回 false（单测锁定，防止后续调参把接管链调坏）。
+     */
+    fun isTakeoverTimeoutSafe(
+        timeoutMs: Long = TAKEOVER_MIN_TIMEOUT_MS,
+        windowMs: Long = DESKTOP_CONFIRM_WINDOW_MS,
+    ): Boolean = timeoutMs >= windowMs + 5_000L
+
+    /**
      * 不变式：心跳间隔必须严格小于 TTL 的 1/3——
      * 连续丢 2 拍（网络抖动/Doze 短暂延迟）不会误触发 serve 端 90s 释放。
      * 违反即返回 false（单测锁定，防止后续调参调坏接管链）。
