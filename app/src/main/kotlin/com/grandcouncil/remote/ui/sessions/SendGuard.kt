@@ -213,12 +213,13 @@ fun takeoverFailureMessage(err: Throwable?, errorBody: String? = null): String {
 }
 
 /**
- * 等待桌面端确认期间显示的提示。
+ * 等待桌面端期间显示的提示（tl1854 后语义）：桌面上弹的是「通知 + 拒绝按钮」，
+ * 无人操作超时后自动允许接管——所以这里不再指引「去点允许」，改说否决窗口。
  * 原先这 10~30 秒里界面只有一个「获取中…」，用户不知道其实需要去电脑上点一下。
  */
 fun takeoverWaitingText(): String {
     val windowSeconds = (LeasePolicy.DESKTOP_CONFIRM_WINDOW_MS / 1000).toString()
-    return "已向电脑发出请求，请在 $windowSeconds 秒内在电脑上点「允许」"
+    return "已向电脑发出请求。电脑上会弹出提示，${windowSeconds}秒内点「拒绝」可阻止，否则将自动接管"
 }
 
 /**

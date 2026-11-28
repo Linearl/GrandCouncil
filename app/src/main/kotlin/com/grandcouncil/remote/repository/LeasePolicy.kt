@@ -22,11 +22,12 @@ object LeasePolicy {
     const val MAX_RECONNECT_ATTEMPTS = 3
 
     /**
-     * 桌面端收到接管请求后，会弹窗请电脑前的用户确认，最多等这么久；无人应答按拒绝处理，
-     * 回 409。数值对齐 reasonix 的 agent.SessionTakeoverYieldWindow（30s）——桌面端改了这里要跟。
-     * 实测依据（20261127，桌面端日志）：请求进来 → 30.0 秒后「prompt timed out, refusing」。
+     * 桌面端的接管提示否决窗口（tl1854 R3）：桌面上弹的是「通知 + 拒绝按钮」，无人应答
+     * 超时后**自动允许**接管（不再回 409）——窗口只是给电脑前的人一个阻止的机会。
+     * 数值对齐 reasonix 的 agent.SessionTakeoverVetoWindow（10s）——桌面端改了这里要跟。
+     * 实测依据（20261128，包121 交接文档）：否决窗口独立常量、超时分支走允许。
      */
-    const val DESKTOP_CONFIRM_WINDOW_MS = 30_000L
+    const val DESKTOP_CONFIRM_WINDOW_MS = 10_000L
 
     /**
      * 接管请求的最小超时。

@@ -195,10 +195,12 @@ class TakeoverFailureMessageTest {
     // ---- 等待桌面端确认期间的提示 ----
 
     @Test
-    fun `等待提示写明要去电脑上点允许以及窗口秒数`() {
+    fun `等待提示写明否决窗口——点拒绝可阻止否则自动接管`() {
         val t = takeoverWaitingText()
         assertTrue("应提到电脑: $t", t.contains("电脑"))
-        assertTrue("应说明要点允许: $t", t.contains("允许"))
+        // tl1854 R3 后桌面超时=自动允许：指引从「去点允许」改为「拒绝可阻止」
+        assertTrue("应说明拒绝可阻止: $t", t.contains("拒绝") && t.contains("阻止"))
+        assertTrue("应说明无人操作会自动接管: $t", t.contains("自动接管"))
         val seconds = (com.grandcouncil.remote.repository.LeasePolicy.DESKTOP_CONFIRM_WINDOW_MS / 1000).toString()
         assertTrue("应带窗口秒数 $seconds: $t", t.contains(seconds))
     }
