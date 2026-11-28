@@ -1,6 +1,8 @@
 package com.grandcouncil.remote.ui.connections
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -266,6 +268,8 @@ private fun ProfileEditorDialog(
     ) { result ->
         val url = result.data?.getStringExtra(ScannerActivity.EXTRA_URL)
         if (!url.isNullOrBlank()) {
+            // tl1539②：query 拆两字段（含桌面 encodeURIComponent 的防御 decode，9 测试钉住）。
+            // tl1552 分支的 parseServePairingUrl 与此功能重叠，合并取 splitScannedUrl（SSOT）
             val (clean, scannedToken) = splitScannedUrl(url)
             baseUrl = clean
             if (scannedToken != null) {
@@ -273,15 +277,18 @@ private fun ProfileEditorDialog(
             }
         }
     }
-    // GC-20：最近链接（新建时显示，点击复用；私有存储最多 5 条）
+    // tl1552 子项A：最近链接（地址+时间，一键回填含 token 拆分；带清空入口）
     val editorContext = LocalContext.current
-    val recentLinks = remember(editorContext) { RecentLinksStore(editorContext).list() }
+    val recentStore = remember(editorContext) { RecentLinksStore(editorContext) }
+    var recentLinks by remember(editorContext) { mutableStateOf(recentStore.list()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) stringResource(R.string.connections_add) else "编辑连接") },
         text = {
-            Column {
+            // tl1552：内容可滚动——最近链接行加入后对话框固定高度装不下，不滚动会把
+            // 其后所有行整体裁掉不可见（顺带修复旧版帮助文案被裁）。
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 // tl1539 简化：接入方式科普——本质都是「地址+访问令牌」两样，三种填法殊途同归
                 // 文案与「使用指南」对齐：地址和令牌都在电脑端 Reasonix 桌面版的同一个页面获取
                 Text(
@@ -333,6 +340,10 @@ private fun ProfileEditorDialog(
                         Text("📷 扫码", style = MaterialTheme.typography.labelMedium)
                     }
                 }
+                // tl1552 子项A：最近链接（仅新建时展示；地址+时间，一键回填含 token 拆分；可清空）
+                // C2 宿主侧命令：按表单值生成 serve 启动命令（端口取 baseUrl，默认 18789）。
+                // 这是给「电脑上没装桌面版、用命令行」的人用的进阶方式——加一句说明，
+                // 否则普通用户看到一串命令不知道是什么、该不该管。
                 // 高级可选项（网关/超时）——普通直连无需动；agent 类型固定 REASONIX 不再暴露
                 OutlinedField("项目（连的是多项目网关时可选，平时留空）", projectId) { projectId = it }
                 OutlinedField(stringResource(R.string.field_timeout), timeout) { timeout = it }
@@ -373,17 +384,41 @@ private fun ProfileEditorDialog(
                         }
                     }
                 }
-                // GC-20 最近链接（仅新建时展示，点击复用）
+                // tl1552 子项A：最近链接（仅新建时展示；地址+时间，一键回填含 token 拆分；可清空）
                 if (initial == null && recentLinks.isNotEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "最近链接：",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            recentStore.clear()
+                            recentLinks = emptyList()
+                        }) {
+                            Text("清空", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                     FlowRow(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         recentLinks.forEach { link ->
                             AssistChip(
-                                onClick = { baseUrl = link },
+                                onClick = {
+                                    baseUrl = link.url
+                                    if (link.token.isNotBlank()) {
+                                        token = link.token
+                                    }
+                                },
                                 label = {
-                                    Text(link.removePrefix("http://").removePrefix("https://").take(28))
+                                    Text(
+                                        "${link.url.removePrefix("http://").removePrefix("https://").take(24)}" +
+                                            " · ${formatRecentTime(link.savedAt)}",
+                                    )
                                 },
                             )
                         }
@@ -473,6 +508,13 @@ private fun OutlinedField(
         singleLine = true,
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
     )
+}
+
+/** tl1552 子项A：最近链接时间展示（老数据/无时间为"—"） */
+private fun formatRecentTime(savedAt: Long): String {
+    if (savedAt <= 0) return "—"
+    return java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+        .format(java.util.Date(savedAt))
 }
 
 @Composable
