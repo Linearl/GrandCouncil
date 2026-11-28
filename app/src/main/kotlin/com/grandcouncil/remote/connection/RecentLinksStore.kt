@@ -34,17 +34,19 @@ class RecentLinksStore(context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    /** 记录一次连接地址（保存成功后调用；兼容带 ?token= 的配对 URL，自动拆 token） */
+    /** 记录一次连接地址（保存成功后调用；兼容带 ?token= 的配对 URL，自动拆 token。
+     *  tl1552 合并收尾：解析统一走 splitScannedUrl——与扫码/剪贴板/请求归一化同一套（SSOT），
+     *  原 parseServePairingUrl 与其功能重叠已删。 */
     fun add(rawUrl: String, nowMs: Long = System.currentTimeMillis()) {
-        val parsed = parseServePairingUrl(rawUrl)
-        if (parsed.baseUrl.isBlank()) return
-        val cipheredToken = if (parsed.token.isBlank()) {
+        val (cleanUrl, scannedToken) = com.grandcouncil.remote.scan.splitScannedUrl(rawUrl)
+        if (cleanUrl.isBlank()) return
+        val cipheredToken = if (scannedToken.isNullOrBlank()) {
             ""
         } else {
             // 加密边界与 ConnectionStore 同款：失败保留明文，宁可降级不丢凭据
-            CredentialCipher.encrypt(parsed.token) ?: parsed.token
+            CredentialCipher.encrypt(scannedToken) ?: scannedToken
         }
-        val entry = RecentLinkEntry(url = parsed.baseUrl, token = cipheredToken, savedAt = nowMs)
+        val entry = RecentLinkEntry(url = cleanUrl, token = cipheredToken, savedAt = nowMs)
         write(mergeRecentLink(readEntries(), entry))
         // v2 落盘后清理 v1 明文历史（一次性迁移）
         prefs.edit().remove(KEY_LINKS_V1).apply()

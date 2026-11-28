@@ -56,8 +56,8 @@ class LeasePolicyTest {
     // GC 会先放弃——用户永远等不到电脑上的「允许」。这里钉死：接管超时必须盖过确认窗口。
 
     @Test
-    fun `桌面端确认窗口为30秒`() {
-        assertEquals(30_000L, LeasePolicy.DESKTOP_CONFIRM_WINDOW_MS)
+    fun `桌面端否决窗口为10秒（tl1854 R3：超时=自动允许）`() {
+        assertEquals(10_000L, LeasePolicy.DESKTOP_CONFIRM_WINDOW_MS)
     }
 
     @Test
@@ -67,10 +67,11 @@ class LeasePolicyTest {
     }
 
     @Test
-    fun `接管超时短于桌面端确认窗口判为不安全`() {
-        assertFalse(LeasePolicy.isTakeoverTimeoutSafe(timeoutMs = 20_000L))
-        assertFalse(LeasePolicy.isTakeoverTimeoutSafe(timeoutMs = 30_000L))
-        assertFalse(LeasePolicy.isTakeoverTimeoutSafe(timeoutMs = 34_999L))
+    fun `接管超时短于否决窗口加余量判为不安全（10s 窗口）`() {
+        // 否决窗口 10s + 5s 余量 = 15s 为安全下限；低于它手机会比桌面先放弃
+        assertFalse(LeasePolicy.isTakeoverTimeoutSafe(timeoutMs = 10_000L))
+        assertFalse(LeasePolicy.isTakeoverTimeoutSafe(timeoutMs = 14_000L))
+        assertFalse(LeasePolicy.isTakeoverTimeoutSafe(timeoutMs = 14_999L))
     }
 
     @Test
