@@ -38,7 +38,7 @@ fun isHeldLocally(snapshotHeldBy: HeldBy?, acquiredHere: Boolean, releasedHere: 
     else -> snapshotHeldBy == HeldBy.ME
 }
 
-/** 接管超时（电脑端没人确认）后，通知条上给出的动作的文字；点击后走强制通道接管（见 [shouldOfferForceTakeover]） */
+/** 等让出超时或电脑端没人应答后，通知条上给出的动作的文字；点击后走强制通道接管（见 [shouldOfferForceTakeover]） */
 const val FORCE_TAKEOVER_ACTION = "仍然接管"
 
 /** 网关对「只能在手机上查看的项目」（如 Global）的接管 / 发送回 501，响应体里带这句 */
@@ -50,14 +50,19 @@ const val VIRTUAL_PROJECT_VIEW_ONLY_TEXT = "这个项目目前只能在手机上
 /**
  * 接管失败后要不要提供「仍然接管」（纯函数）。
  *
- * 桌面端闸门现在的规则是「30 秒没人确认按拒绝处理」——电脑前没人时手机永远接管不了，和「人不在电脑前，
- * 拿手机接着聊」正好相反。这是 reasonix 侧的设计缺口（已写交接文档）；在那之前 GC 先做过渡：没人确认时
- * 提供「仍然接管」，走协议里已有的强制通道（请求带 force）——不弹确认框直接接管，电脑端显示一条通知，
- * 代价是会中断电脑端正在跑的回合，所以要用户明确点一下。
- * 只有「没人确认」才提供。电脑端明确点了拒绝的不提供：那是一个明确的决定，手机不该绕过它。
+ * 两个触发点（走协议里已有的强制通道，请求带 force——桌面端不弹确认框直接让出并取消正在跑的
+ * 回合，用一条通知告知；代价是中断电脑端的回合，所以要用户明确点一下）：
+ *   1. 等让出超时（[TakeoverPendingException]）：桌面端已同意接管（202），但回合在手机等待窗
+ *      （pollWindow + GRACE，约 40s）内没跑完——这是「电脑端正在跑长任务」场景下唯一的立即
+ *      接管手段（20261129 包124 J3 实测 F-c：旧入口只认 409 无人应答，而桌面端 10s 超时改
+ *      自动允许后该 409 不再出现，强制通道在回合中场景完全不可达）。
+ *   2. 409 无人应答（isDesktopNoAnswer）：旧桌面版本的兼容路径。
+ *
+ * 电脑端明确点了拒绝的不提供：那是一个明确的决定，手机不该绕过它。
  */
 fun shouldOfferForceTakeover(err: Throwable?, errorBody: String? = null): Boolean =
-    isDesktopNoAnswer((err?.message.orEmpty()) + " " + errorBody.orEmpty())
+    err is TakeoverPendingException ||
+        isDesktopNoAnswer((err?.message.orEmpty()) + " " + errorBody.orEmpty())
 
 /** 桌面端的确认提示没有人应答（服务端在 409 的响应体里明确说明） */
 private fun isDesktopNoAnswer(evidence: String): Boolean =
@@ -73,8 +78,12 @@ fun takeoverPendingText(): String =
 
 private fun takeoverPendingFailureText(reason: String): String = when (reason) {
     // 服务端报告的失败原因里可能有内部信息，不透出
-    "serve-reported" -> "接管没有成功：电脑端没能把这个会话让出来（它手上的任务还没结束）。等一会儿再试"
-    else -> "接管没有成功：等了很久电脑端还没把这个会话让出来。等电脑上的任务结束后再试"
+    "serve-reported" ->
+        "接管没有成功：电脑端没能把这个会话让出来（它手上的任务还没结束）。可以点「$FORCE_TAKEOVER_ACTION」" +
+            "打断电脑上的任务立即接管，不打断就等电脑上的任务结束后再试"
+    else ->
+        "接管没有成功：等了很久电脑端还没把这个会话让出来。可以点「$FORCE_TAKEOVER_ACTION」打断电脑上的任务" +
+            "立即接管，不打断就等电脑上的任务结束后再试"
 }
 
 /**

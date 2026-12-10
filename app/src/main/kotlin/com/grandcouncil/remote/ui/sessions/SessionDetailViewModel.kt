@@ -316,7 +316,7 @@ class SessionDetailViewModel(
                         forcingTakeover = false,
                         takeoverPending = false,
                         actionNotice = takeoverFailureMessage(e, body),
-                        // 只有「电脑端没人确认」才提供「仍然接管」；明确被拒绝的不提供
+                        // 「电脑端没人确认」（旧桌面 409）与「等让出超时」（回合没跑完）才提供「仍然接管」；明确被拒绝的不提供
                         forceTakeoverOffered = !force && shouldOfferForceTakeover(e, body),
                     )
                 }
