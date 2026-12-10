@@ -1,4 +1,4 @@
-<!-- Generated: 2026-08-14 | Updated: 2026-10-06 -->
+<!-- Generated: 2026-08-14 | Updated: 2026-12-11 -->
 
 # GrandCouncil
 
@@ -12,7 +12,15 @@
 1. **不必考虑上游兼容** —— 无需兼顾上游 DeepSeek-Reasonix 的接口 / 行为 / 降级路径；
 2. **可直接接入 fork 魔改特性** —— 如**项目分组 / 会话分组**等 fork 特有语义（用户点名）；且**优先复用 fork 既有语义**（`__global__` 顶层区、项目树分组等），**不要另造一套**（否则重蹈任务 36 要收敛的「多套机制并存」覆辙）。
 
-**⚠️ 派单纪律（2026-10-06）**：GC 域任务**派子对话修，不派 zcode**（用户指令：「GC 侧的问题你派子对话修吧，不需要拍给 zcode」）。
+**⚠️ 派单纪律（2026-10-06）**：GC 域任务**派子对话修，不派 zcode**（用户指令：「GC 侧的问题你派子对话修吧，不需要拍给 zcode」）。**2026-11-28 更新**：fork 侧撤销独立 GC 开发线，zcode GC 线做 GC 开发+调试+联调，GC 域件直接派单收口。
+
+**⚠️ 产品口径（2026-12-10 用户拍板，SSOT=根仓 `docs/reasonix/handoff/GC远程通道与营收口径-转GC线-20261210.md`）**：
+1. **营收 = 教程文档（自建免费通道）+ 捐赠**；**不做官方托管转发/中继服务**（含会员制/付费节点）；
+2. GC 定位 = **控制电脑为主**（远程桌面/会话续接）；手机本机跑 agent 是远期项，不在当前阶段；
+3. 通道两档：零成本试水（CF Quick Tunnel/节点小宝免费版）/ 低成本稳定（Named Tunnel/Tailscale/serve 直连）——钱付给第三方通道商，不经我们手；
+4. 数据面增量同步（**tl2163**）是所有通道的共同流量前提（「长对话不能全量往返」）。
+
+**路线图**：分阶段规划见 `docs/GC路线图-分阶段规划-20261211.md`（阶段 0 收尾 → 1 增量同步 → 2 通道+教程+捐赠 → 3 接管体验完整化）；开工前先核该图与 tl 任务库时效。
 
 ## Key Files
 
@@ -23,6 +31,7 @@
 | `gradle.properties` | Gradle 配置（JVM 参数、AndroidX 等） |
 | `gradle/libs.versions.toml` | 版本目录：2026-08 稳定依赖组合（compose BOM、retrofit/okhttp、serialization 等） |
 | `README.md` | 项目简介、构建、安装与局域网联调说明 |
+| `docs/GC路线图-分阶段规划-20261211.md` | 分阶段路线图（阶段 0 收尾/1 增量同步 tl2163/2 通道+教程+捐赠/3 接管完整化）——开工前先核时效 |
 | `LICENSE` | GNU AGPL-3.0（自 2026-10-17 起；此前版本为 Apache License 2.0，见 `NOTICE` 与 README 许可证节） |
 | `gradlew` / `gradlew.bat` | Gradle wrapper（Gradle 9.5.0） |
 
@@ -33,7 +42,7 @@
 | `app/` | Android App 模块（全部源码与资源，见 `app/AGENTS.md`） |
 | `scripts/` | 开发辅助脚本：serve 管理器、模拟器联调、UI 自动化（见 `scripts/AGENTS.md`） |
 | `gradle/` | Gradle wrapper 与版本目录（见 `gradle/AGENTS.md`） |
-| `docs/` | 文档目录（当前为空） |
+| `docs/` | 文档：路线图、e2e 场景清单、代码问题台账、可用性评估、已知限制等（见 Key Files 与目录内文件） |
 | `temp/` | 临时文件与评测产物（`temp/ref/` 为第三方参考源码；已 gitignore，不入库） |
 
 ## For AI Agents
