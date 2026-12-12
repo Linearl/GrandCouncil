@@ -42,18 +42,18 @@
 | `app/` | Android App 模块（全部源码与资源，见 `app/AGENTS.md`） |
 | `scripts/` | 开发辅助脚本：serve 管理器、模拟器联调、UI 自动化（见 `scripts/AGENTS.md`） |
 | `gradle/` | Gradle wrapper 与版本目录（见 `gradle/AGENTS.md`） |
-| `docs/` | 文档：路线图、e2e 场景清单、代码问题台账、可用性评估、已知限制等（见 Key Files 与目录内文件） |
-| `temp/` | 临时文件与评测产物（`temp/ref/` 为第三方参考源码；已 gitignore，不入库） |
+| `docs/` | 文档：路线图、e2e 场景清单、代码问题台账、可用性评估、已知限制 + `archive-创世期-202608/`（202608 项目创世期交接/计划书/竞品调研/设计稿/UI 评测，20261212 从 temp/ 收编入库）+ `design-assets/`（图标设计源稿） |
+| `temp/` | 临时工作区（已 gitignore 不入库）：`temp/ref/` 为第三方参考源码（只读，勿改）；20261212 大扫除后仅存 ref/——一次性探测产物已移根仓 `_recycle-20261212/gc-temp/`，历史文档已收编进 `docs/archive-创世期-202608/` |
 
 ## For AI Agents
 
 ### Working In This Directory
 
 - 代码/注释/文档惯例为**中文**，保持一致性；标识符与 API 名称保持英文
-- **不要修改 `temp/` 下的参考源码**（`temp/ref/opencode-mobile`、`temp/ref/paseo`、`temp/ref/rikkahub-src` 等是第三方对照基准，只读）；`temp/report/` 是评测报告产物
+- **不要修改 `temp/` 下的参考源码**（`temp/ref/opencode-mobile`、`temp/ref/paseo`、`temp/ref/rikkahub-src` 等是第三方对照基准，只读）；创世期评测报告已收编至 `docs/archive-创世期-202608/report/`
 - 构建环境要点（已验证组合）：AGP 9.3.1 + Gradle 9.5.0（wrapper）+ **built-in Kotlin 2.2.10**（AGP 9 内置，`org.jetbrains.kotlin.android` 插件被 AGP 9.3 拒绝；compose/serialization 插件版本必须等于内置 Kotlin 版本）；compileSdk 37 / minSdk 26 / targetSdk 37
 - 本机 Android SDK 在 `%LOCALAPPDATA%\Android\Sdk`；Gradle 依赖下载需走代理 127.0.0.1:10808（`GRADLE_OPTS`/代理环境变量）
-- `README.md` 不得引用内部文档（如 `temp/report/`）——用户明确要求
+- `README.md` 不得引用内部文档（如 `docs/archive-创世期-202608/`）——用户明确要求
 
 ### Testing Requirements
 

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GrandCouncil UI 设计稿索引</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: #f6f8fa; color: #24292f; padding: 48px 32px; max-width: 980px; margin: 0 auto; }
+  h1 { font-size: 24px; margin-bottom: 8px; }
+  .sub { color: #57606a; font-size: 14px; margin-bottom: 32px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+  .card { background: #fff; border: 1px solid #d0d7de; border-radius: 14px; padding: 20px; text-decoration: none; color: inherit; display: block; transition: all .15s; }
+  .card:hover { box-shadow: 0 8px 24px rgba(0,0,0,.1); transform: translateY(-2px); border-color: #0969da; }
+  .card .thumb { height: 120px; border-radius: 10px; margin-bottom: 14px; display: flex; align-items: center; justify-content: center; font-size: 40px; }
+  .card h3 { font-size: 16px; margin-bottom: 6px; }
+  .card .desc { font-size: 13px; color: #57606a; line-height: 1.6; }
+  .card .tag { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 10px; margin-top: 10px; margin-right: 4px; }
+  .t1 { background: #0d1117; color: #e6edf3; }
+  .t2 { background: #ddf4ff; color: #0969da; }
+  .t3 { background: #fff8e7; color: #b3472d; }
+  .compare { margin-top: 36px; background: #fff; border: 1px solid #d0d7de; border-radius: 14px; overflow: hidden; }
+  .compare table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .compare th, .compare td { padding: 10px 14px; border-bottom: 1px solid #eaeef2; text-align: left; }
+  .compare th { background: #f6f8fa; font-size: 12px; color: #57606a; }
+  .compare td.yes { color: #1a7f37; } .compare td.no { color: #cf222e; } .compare td.mid { color: #9a6700; }
+</style>
+</head>
+<body>
+  <h1>GrandCouncil UI 设计稿 · 3 版对比</h1>
+  <div class="sub">2026-08-13 · 竞品经验：opencode-mobile / paseo / harness-remote · 查看后在会话中讨论，确定方向后进入开发</div>
+
+  <div class="grid">
+    <a class="card" href="V1-深色效率型.html">
+      <div class="thumb t1">🌙</div>
+      <h3>V1 · 深色效率型</h3>
+      <div class="desc">深色优先，信息密度最高。状态色徽章、工具卡片、审批三按钮、连接诊断——为开发者/重度用户设计。</div>
+      <span class="tag t1">对标 opencode-mobile</span>
+      <span class="tag t1">深色</span>
+      <span class="tag t1">高效率</span>
+    </a>
+    <a class="card" href="V2-明亮信息型.html">
+      <div class="thumb t2">☀️</div>
+      <h3>V2 · 明亮信息型</h3>
+      <div class="desc">亮色、日期分组、图标级状态点、工具自然语言摘要、回合耗时与成本——信息消费型体验。</div>
+      <span class="tag t2">对标 paseo</span>
+      <span class="tag t2">亮色</span>
+      <span class="tag t2">信息密度</span>
+    </a>
+    <a class="card" href="V3-友好引导型.html">
+      <div class="thumb t3">🌱</div>
+      <h3>V3 · 友好引导型</h3>
+      <div class="desc">暖色大圆角，首启空态三入口（连接/指南/Demo）、分步连接向导、一键复制宿主命令——转化优先。</div>
+      <span class="tag t3">对标 opencode-mobile 首启</span>
+      <span class="tag t3">暖色</span>
+      <span class="tag t3">引导</span>
+    </a>
+  </div>
+
+  <div class="compare">
+    <table>
+      <tr><th>维度</th><th>V1 深色效率型</th><th>V2 明亮信息型</th><th>V3 友好引导型</th></tr>
+      <tr><td>主题</td><td>深色（夜间友好）</td><td>亮色（日间清晰）</td><td>暖色柔和</td></tr>
+      <tr><td>会话列表形态</td><td>紧凑列表+状态点</td><td>日期分组+图标状态叠加</td><td>悬浮卡片</td></tr>
+      <tr><td>首启体验</td><td>普通空态</td><td>普通空态</td><td>三入口+Demo</td></tr>
+      <tr><td>连接向导</td><td>表单+诊断</td><td>表单+诊断</td><td>分步向导+宿主命令复制</td></tr>
+      <tr><td>审批卡片</td><td>三按钮（Deny/Always/Allow）</td><td>计划卡片+主次按钮</td><td>大按钮拇指友好</td></tr>
+      <tr><td>工具呈现</td><td>状态色卡片</td><td>自然语言摘要</td><td>简化卡片</td></tr>
+      <tr><td>成本/耗时显示</td><td class="no">无</td><td class="yes">回合尾注+成本</td><td class="no">无</td></tr>
+      <tr><td>目标用户</td><td>开发者/重度</td><td>信息消费者</td><td>新用户/轻度</td></tr>
+    </table>
+  </div>
+</body>
+</html>

@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GrandCouncil UI 设计稿 V1 · 深色效率型</title>
+<style>
+  /* ========== 页面布局 ========== */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0d1117; color: #e6edf3;
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    display: flex; gap: 40px; padding: 40px; justify-content: center; flex-wrap: wrap;
+  }
+  .left { width: 360px; }
+  .left h1 { font-size: 20px; margin-bottom: 6px; }
+  .left .meta { color: #8b949e; font-size: 13px; margin-bottom: 20px; }
+  .left .note { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 14px; font-size: 13px; line-height: 1.7; color: #c9d1d9; }
+  .left .note b { color: #58a6ff; }
+  .left .note .tag { display: inline-block; background: #1f6feb22; color: #58a6ff; border: 1px solid #1f6feb55; border-radius: 4px; padding: 1px 6px; font-size: 11px; margin-right: 4px; }
+  /* ========== 手机壳 ========== */
+  .phone {
+    width: 400px; height: 860px; background: #000; border-radius: 44px;
+    padding: 14px; box-shadow: 0 24px 60px rgba(0,0,0,.6);
+  }
+  .screen {
+    width: 100%; height: 100%; background: #0d1117; border-radius: 32px;
+    overflow: hidden; position: relative;
+    display: flex; flex-direction: column;
+  }
+  .statusbar {
+    display: flex; justify-content: space-between; padding: 10px 22px 6px;
+    font-size: 12px; font-weight: 600; color: #c9d1d9;
+  }
+  /* ========== 屏幕切换 ========== */
+  .tabbar {
+    display: flex; background: #161b22; border-top: 1px solid #21262d;
+  }
+  .tabbar button {
+    flex: 1; padding: 12px 0 14px; background: none; border: none; color: #8b949e;
+    font-size: 12px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 3px;
+  }
+  .tabbar button.active { color: #58a6ff; }
+  .tabbar button .ic { font-size: 18px; }
+  .page { display: none; flex: 1; overflow-y: auto; }
+  .page.active { display: block; }
+  .page::-webkit-scrollbar { display: none; }
+  /* ========== 通用组件（V1 深色效率型） ========== */
+  .connbar {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 16px; background: #161b22; border-bottom: 1px solid #21262d;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .dot.green { background: #3fb950; }
+  .dot.amber { background: #d29922; }
+  .dot.blue { background: #58a6ff; }
+  .dot.red { background: #f85149; }
+  .dot.gray { background: #484f58; }
+  .connbar .name { font-size: 13px; font-weight: 600; }
+  .connbar .sub { font-size: 11px; color: #8b949e; margin-left: auto; }
+  .srvline { font-size: 10px; color: #8b949e; padding: 5px 16px; background: #0d1117; border-bottom: 1px solid #161b22; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sess {
+    display: flex; align-items: center; gap: 10px;
+    padding: 11px 16px; border-bottom: 1px solid #161b22; cursor: pointer;
+  }
+  .sess:hover { background: #161b22; }
+  .sess .st { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+  .sess .body { flex: 1; min-width: 0; }
+  .sess .title { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sess .meta { font-size: 11px; color: #8b949e; margin-top: 2px; display: flex; gap: 6px; align-items: center; }
+  .badge { font-size: 10px; padding: 1px 6px; border-radius: 8px; flex-shrink: 0; }
+  .badge.pending { background: #d2992222; color: #d29922; border: 1px solid #d2992255; }
+  .badge.readonly { background: #8b949e22; color: #8b949e; border: 1px solid #8b949e55; }
+  .badge.running { background: #58a6ff22; color: #58a6ff; border: 1px solid #58a6ff55; }
+  .badge.fail { background: #f8514922; color: #f85149; border: 1px solid #f8514955; }
+  .sess .time { font-size: 11px; color: #6e7681; flex-shrink: 0; }
+  /* 聊天 */
+  .chat { display: flex; flex-direction: column; height: 100%; }
+  .chathead { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: #161b22; border-bottom: 1px solid #21262d; }
+  .chathead .back { cursor: pointer; color: #8b949e; }
+  .chathead .t { font-size: 14px; font-weight: 600; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chathead .ro-badge { font-size: 10px; color: #8b949e; border: 1px solid #8b949e55; padding: 1px 6px; border-radius: 8px; }
+  .msgs { flex: 1; overflow-y: auto; padding: 14px 14px 6px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 84%; font-size: 13px; line-height: 1.55; border-radius: 14px; padding: 9px 12px; word-break: break-word; }
+  .msg.user { align-self: flex-end; background: #1f6feb; color: #fff; }
+  .msg.assistant { align-self: flex-start; background: #161b22; border: 1px solid #21262d; color: #e6edf3; }
+  .msg.notice { align-self: center; background: #3a2d12; color: #d29922; font-size: 11px; padding: 5px 12px; border-radius: 20px; }
+  .reasoning { align-self: flex-start; width: 84%; background: #1c1a12; border: 1px solid #2d2a1a; border-radius: 10px; font-size: 12px; color: #9e8a5a; }
+  .reasoning .hd { padding: 7px 10px; cursor: pointer; display: flex; justify-content: space-between; color: #d29922; }
+  .reasoning .bd { padding: 0 10px 8px; display: none; }
+  .toolcard { align-self: flex-start; width: 92%; background: #161b22; border: 1px solid #21262d; border-radius: 10px; font-size: 12px; }
+  .toolcard .hd { display: flex; align-items: center; gap: 7px; padding: 8px 10px; cursor: pointer; }
+  .toolcard .hd .st { width: 7px; height: 7px; border-radius: 50%; }
+  .toolcard .hd .nm { font-weight: 600; color: #c9d1d9; flex: 1; }
+  .toolcard .hd .dur { color: #6e7681; font-size: 10px; }
+  .toolcard .bd { padding: 0 10px 9px; border-top: 1px solid #21262d; font-family: ui-monospace, Consolas, monospace; color: #8b949e; font-size: 11px; white-space: pre-wrap; word-break: break-all; }
+  .toolcard .err { background: #f8514922; color: #f85149; padding: 6px 10px; font-size: 11px; }
+  .perm {
+    align-self: stretch; background: #2d2410; border: 1px solid #d2992255; border-radius: 12px; padding: 12px;
+  }
+  .perm .p1 { font-size: 11px; color: #d29922; display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+  .perm .p2 { font-size: 13px; color: #e6edf3; margin-bottom: 4px; }
+  .perm .p3 { font-size: 11px; color: #8b949e; font-family: ui-monospace, monospace; margin-bottom: 10px; word-break: break-all; }
+  .perm .btns { display: flex; gap: 8px; }
+  .perm .btns button { flex: 1; padding: 8px 0; border-radius: 8px; border: none; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .perm .deny { background: #21262d; color: #f85149; border: 1px solid #f8514955 !important; }
+  .perm .always { background: #21262d; color: #8b949e; }
+  .perm .allow { background: #1f6feb; color: #fff; }
+  .inputbar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: #161b22; border-top: 1px solid #21262d; }
+  .inputbar .in { flex: 1; background: #0d1117; border: 1px solid #30363d; border-radius: 18px; padding: 8px 14px; font-size: 13px; color: #e6edf3; }
+  .inputbar .send { width: 34px; height: 34px; border-radius: 50%; background: #1f6feb; color: #fff; border: none; cursor: pointer; font-size: 15px; }
+  .inputbar .stop { background: #f85149; }
+  .statusline { font-size: 11px; color: #58a6ff; padding: 4px 14px; background: #0d1117; display: flex; gap: 6px; align-items: center; }
+  .spinner { width: 12px; height: 12px; border: 2px solid #58a6ff44; border-top-color: #58a6ff; border-radius: 50%; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  /* 连接管理 */
+  .concard { margin: 12px 14px; background: #161b22; border: 1px solid #21262d; border-radius: 12px; padding: 12px; }
+  .concard .row1 { display: flex; align-items: center; gap: 8px; }
+  .concard .nm { font-size: 14px; font-weight: 600; flex: 1; }
+  .concard .sub { font-size: 11px; color: #8b949e; margin-top: 3px; }
+  .concard .ops { display: flex; gap: 6px; margin-top: 10px; }
+  .concard .ops button { flex: 1; padding: 7px 0; font-size: 12px; border-radius: 8px; border: 1px solid #30363d; background: #0d1117; color: #c9d1d9; cursor: pointer; }
+  .concard .ops .test { border-color: #1f6feb55; color: #58a6ff; }
+  .diag { margin: 0 14px 12px; font-size: 12px; }
+  .diag .row { display: flex; gap: 8px; align-items: center; padding: 5px 0; color: #8b949e; }
+  .diag .row.ok { color: #3fb950; }
+  .diag .row.fail { color: #f85149; }
+  .fab { position: absolute; right: 18px; bottom: 78px; width: 52px; height: 52px; border-radius: 50%; background: #1f6feb; color: #fff; font-size: 24px; border: none; cursor: pointer; box-shadow: 0 6px 16px rgba(31,111,235,.4); }
+  .empty { text-align: center; padding: 60px 30px; color: #8b949e; }
+  .empty .big { font-size: 40px; margin-bottom: 12px; }
+  .empty h3 { color: #c9d1d9; font-size: 16px; margin-bottom: 6px; }
+  .empty p { font-size: 12px; line-height: 1.6; margin-bottom: 18px; }
+  .empty .btn { display: block; width: 100%; padding: 10px 0; border-radius: 10px; border: none; font-size: 13px; font-weight: 600; cursor: pointer; margin-bottom: 8px; }
+  .empty .btn.pri { background: #1f6feb; color: #fff; }
+  .empty .btn.sec { background: #161b22; color: #58a6ff; border: 1px solid #30363d; }
+  .empty .btn.ghost { background: none; color: #8b949e; border: 1px dashed #30363d; }
+</style>
+</head>
+<body>
+
+<!-- ============ 左侧设计说明 ============ -->
+<div class="left">
+  <h1>V1 · 深色效率型</h1>
+  <div class="meta">风格对标：opencode-mobile（Material 3 深色 / 高信息密度）</div>
+  <div class="note">
+    <b>设计决策（吸取竞品经验）：</b><br><br>
+    <span class="tag">opencode-mobile</span> 深色优先，减少夜间刺眼；连接状态一眼可见（绿点+名称+目录）<br><br>
+    <span class="tag">状态语义</span> 会话行状态点：<span style="color:#3fb950">●</span>空闲 / <span style="color:#58a6ff">●</span>运行 / <span style="color:#d29922">●</span>待审批 / <span style="color:#f85149">●</span>失败——"running 不需要你，不该与 needs_input 同色"（paseo 设计理由）<br><br>
+    <span class="tag">审批卡片</span> 内联消息流 + 三按钮（Deny/Always/Allow），不弹窗打断；琥珀色警示<br><br>
+    <span class="tag">工具卡片</span> 状态色 + 可展开详情 + 错误横幅（bash/edit/grep 专用渲染）<br><br>
+    <span class="tag">服务器行</span> 顶部细行显示 serve label/状态/工作目录，连接透明<br><br>
+    <span class="tag">只读徽章</span> 桌面版持有会话显示只读标记（harness-remote external 徽章）<br><br>
+    <b>适用场景：</b>目标用户为开发者/重度用户，信息密度优先
+  </div>
+</div>
+
+<!-- ============ 手机壳 ============ -->
+<div class="phone">
+  <div class="screen">
+    <div class="statusbar"><span>9:41</span><span>▮▮▮</span></div>
+
+    <!-- 屏幕 1：会话列表 -->
+    <div class="page active" id="p1">
+      <div class="connbar">
+        <span class="dot green"></span>
+        <span class="name">家里电脑</span>
+        <span class="sub">局域网 · 10.49.55.64:8787</span>
+      </div>
+      <div class="srvline">服务器：deepseek-v4-flash · 运行中 · ~/projects/grandcouncil-test/sessions</div>
+      <div class="sess"><span class="st" style="background:#d29922"></span>
+        <div class="body"><div class="title">为登录页添加密码强度校验</div>
+          <div class="meta"><span class="badge pending">1 待审批</span><span>reasonix · 3 轮</span></div></div>
+        <span class="time">2 分钟前</span></div>
+      <div class="sess"><span class="st" style="background:#58a6ff"></span>
+        <div class="body"><div class="title">重构 SessionRepository 数据层</div>
+          <div class="meta"><span class="badge running">运行中</span><span>reasonix · 12 轮</span></div></div>
+        <span class="time">8 分钟前</span></div>
+      <div class="sess"><span class="st" style="background:#f85149"></span>
+        <div class="body"><div class="title">排查 SseClient 重连卡死</div>
+          <div class="meta"><span class="badge fail">失败</span><span>reasonix · 6 轮</span></div></div>
+        <span class="time">26 分钟前</span></div>
+      <div class="sess"><span class="st" style="background:#3fb950"></span>
+        <div class="body"><div class="title">写 M2 里程碑验收清单</div>
+          <div class="meta"><span>reasonix · 2 轮</span></div></div>
+        <span class="time">1 小时前</span></div>
+      <div class="sess"><span class="st" style="background:#3fb950"></span>
+        <div class="body"><div class="title">局域网接入测试</div>
+          <div class="meta"><span class="badge readonly">🔒 只读</span><span>reasonix · 1 轮</span></div></div>
+        <span class="time">昨天</span></div>
+      <div class="sess"><span class="st" style="background:#3fb950"></span>
+        <div class="body"><div class="title">调查 SivanCola 的真实身份</div>
+          <div class="meta"><span>reasonix · 2 轮</span></div></div>
+        <span class="time">昨天</span></div>
+      <button class="fab">＋</button>
+    </div>
+
+    <!-- 屏幕 2：聊天详情 -->
+    <div class="page" id="p2">
+      <div class="chat">
+        <div class="chathead">
+          <span class="back">←</span>
+          <span class="t">为登录页添加密码强度校验</span>
+          <span class="ro-badge">🔒 只读</span>
+        </div>
+        <div class="statusline"><span class="spinner"></span>正在运行 npm test…</div>
+        <div class="msgs">
+          <div class="msg user">给登录页加上密码强度校验，至少 8 位含大小写数字</div>
+          <div class="reasoning"><div class="hd">💡 推理过程 ▾</div></div>
+          <div class="toolcard">
+            <div class="hd"><span class="st" style="background:#3fb950"></span><span class="nm">edit 登录页组件</span><span class="dur">1.2s</span></div>
+            <div class="bd">src/pages/Login.tsx
++  const strength = checkPassword(pw);
++  if (strength &lt; 3) setError("密码强度不足");</div>
+          </div>
+          <div class="toolcard">
+            <div class="hd"><span class="st" style="background:#d29922;animation:spin 1s linear infinite"></span><span class="nm">bash npm test</span><span class="dur">8.4s</span></div>
+            <div class="bd">$ npm test
+  PASS src/__tests__/login.test.tsx</div>
+          </div>
+          <div class="perm">
+            <div class="p1">🛡 Agent 需要权限</div>
+            <div class="p2">运行 git push 到 main 分支</div>
+            <div class="p3">git push origin main</div>
+            <div class="btns">
+              <button class="deny">Deny</button>
+              <button class="always">Always</button>
+              <button class="allow">Allow</button>
+            </div>
+          </div>
+        </div>
+        <div class="inputbar">
+          <div class="in">回复或输入指令…</div>
+          <button class="send">↑</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 屏幕 3：连接管理 -->
+    <div class="page" id="p3">
+      <div class="connbar"><span class="name">远端连接</span></div>
+      <div class="concard">
+        <div class="row1"><span class="dot green"></span><span class="nm">家里电脑</span></div>
+        <div class="sub">reasonix · 局域网直连 · http://10.49.55.64:8787</div>
+        <div class="ops"><button class="test">测试连接</button><button>编辑</button><button>删除</button></div>
+      </div>
+      <div class="diag">
+        <div class="row ok">✓ 网络可达：TCP 连接成功（10.49.55.64:8787）</div>
+        <div class="row ok">✓ 协议握手：连接成功，已确认 Reasonix serve</div>
+      </div>
+      <div class="concard">
+        <div class="row1"><span class="dot amber"></span><span class="nm">公司服务器（frp）</span></div>
+        <div class="sub">reasonix · frp 自建 · http://vps.example.com:6787</div>
+        <div class="ops"><button class="test">测试连接</button><button>编辑</button><button>删除</button></div>
+      </div>
+      <div class="diag">
+        <div class="row fail">✗ 网络可达：无法连接 vps.example.com:6787</div>
+        <div class="row">建议：检查 frps/frpc 是否在运行、VPS 安全组是否放行</div>
+      </div>
+      <button class="fab">＋</button>
+    </div>
+
+    <!-- 底部导航 -->
+    <div class="tabbar">
+      <button class="active" onclick="show('p1',this)"><span class="ic">☰</span>会话</button>
+      <button onclick="show('p2',this)"><span class="ic">💬</span>聊天</button>
+      <button onclick="show('p3',this)"><span class="ic">⚙</span>连接</button>
+    </div>
+  </div>
+</div>
+
+<script>
+function show(id, btn) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  document.querySelectorAll('.tabbar button').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+}
+</script>
+</body>
+</html>
