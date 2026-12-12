@@ -21,6 +21,12 @@ data class ConnectionUiState(
     /** C3 保存前必测：测试中 / 编辑器内错误提示 */
     val saving: Boolean = false,
     val editorError: String? = null,
+    /** C3 体验强化（20261213 实测缺口：测试中只变按钮、结果只有末尾一行红字，用户
+     *  等待时零反馈以为卡死）：保存前测试的逐层实时结果——编辑器顶部同向导式展示 */
+    val editorTestResults: List<ConnectionTester.TestResult> = emptyList(),
+    /** 测试/保存分离（20261213 用户规格）：「测试」显式跑诊断，通过后「保存」才放行。
+     *  编辑器内连接字段（地址/令牌/超时/项目）任一变更即重置为 false，须重测。 */
+    val editorTestPassed: Boolean = false,
 )
 
 class ConnectionViewModel(
@@ -50,11 +56,62 @@ class ConnectionViewModel(
                 baseUrl = "",
             ),
             isNewEditor = profile == null,
+            editorError = null,
+            editorTestResults = emptyList(),
+            editorTestPassed = false,
         )
     }
 
     fun closeEditor() {
-        _uiState.value = _uiState.value.copy(editing = null, isNewEditor = false)
+        _uiState.value = _uiState.value.copy(
+            editing = null,
+            isNewEditor = false,
+            editorError = null,
+            editorTestResults = emptyList(),
+            editorTestPassed = false,
+        )
+    }
+
+    /** 编辑器内连接字段变更 → 已通过的测试作废，须重测（20261213 测试/保存分离规格） */
+    fun onDraftEdited() {
+        if (_uiState.value.editorTestPassed || _uiState.value.editorError != null) {
+            _uiState.value = _uiState.value.copy(editorTestPassed = false, editorError = null)
+        }
+    }
+
+    /** 「测试」按钮（只测不保存）：跑完整诊断，逐层实时回传；通过置 editorTestPassed 放行保存 */
+    fun testDraft(profile: ConnectionProfile) {
+        if (_uiState.value.saving) return
+        val normalized = profile.copy(baseUrl = ConnectionProfile.normalizeScheme(profile.baseUrl))
+        _uiState.value = _uiState.value.copy(
+            saving = true,
+            editorError = null,
+            editorTestResults = emptyList(),
+            editorTestPassed = false,
+        )
+        viewModelScope.launch {
+            val results = mutableListOf<ConnectionTester.TestResult>()
+            tester.test(normalized) { result ->
+                results += result
+                _uiState.value = _uiState.value.copy(editorTestResults = results.toList())
+            }
+            val ok = results.isNotEmpty() && results.all { it.success }
+            _uiState.value = _uiState.value.copy(
+                saving = false,
+                editorTestPassed = ok,
+                editorError = if (ok) null else "测试未通过：${results.lastOrNull()?.message ?: "未知错误"}——调整地址或网络后点「测试」重测",
+            )
+        }
+    }
+
+    /** 「保存」按钮：仅在 editorTestPassed（本次编辑会话内测试通过）后放行——测试/保存分离的最后闸口 */
+    fun saveDraft(profile: ConnectionProfile) {
+        if (_uiState.value.saving) return
+        if (!_uiState.value.editorTestPassed) {
+            _uiState.value = _uiState.value.copy(editorError = "请先点「测试」，通过后才能保存")
+            return
+        }
+        saveProfile(profile)
     }
 
     fun saveProfile(profile: ConnectionProfile) {
@@ -67,35 +124,9 @@ class ConnectionViewModel(
         )
         viewModelScope.launch {
             connectionStore.save(updated)
+            // GC-20：保存成功记最近链接（供新建表单快捷复用）
+            connectionStore.recordRecent(profile.baseUrl)
             closeEditor()
-        }
-    }
-
-    /** C3 保存前必测：自动跑完整诊断，全部通过才保存；失败阻止保存并给出失败原因 */
-    fun saveWithTest(profile: ConnectionProfile) {
-        if (_uiState.value.saving) return
-        // tl1539：scheme 归一化放在测试之前——测的就是归一化后的 URL，和连接卡展示一致
-        val normalized = profile.copy(baseUrl = ConnectionProfile.normalizeScheme(profile.baseUrl))
-        _uiState.value = _uiState.value.copy(saving = true, editorError = null)
-        viewModelScope.launch {
-            val results = mutableListOf<ConnectionTester.TestResult>()
-            tester.test(normalized) { results += it }
-            val ok = results.isNotEmpty() && results.all { it.success }
-            if (ok) {
-                // 任务 542：按 URL 身份键合并（同 saveProfile）
-                val updated = ConnectionProfile.mergeByIdentity(_uiState.value.profiles, normalized)
-                connectionStore.save(updated)
-                // GC-20：保存成功记最近链接（供新建表单快捷复用）
-                connectionStore.recordRecent(normalized.baseUrl)
-                _uiState.value = _uiState.value.copy(saving = false)
-                closeEditor()
-            } else {
-                val reason = results.lastOrNull()?.message ?: "未知错误"
-                _uiState.value = _uiState.value.copy(
-                    saving = false,
-                    editorError = "测试未通过：$reason",
-                )
-            }
         }
     }
 

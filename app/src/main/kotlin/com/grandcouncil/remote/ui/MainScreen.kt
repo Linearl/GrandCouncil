@@ -51,18 +51,17 @@ import com.grandcouncil.remote.repository.SessionRepository
 import com.grandcouncil.remote.ui.sessions.AggregatedSession
 import com.grandcouncil.remote.ui.sessions.SessionDetailScreen
 import com.grandcouncil.remote.ui.sessions.SessionDrawerContent
-import com.grandcouncil.remote.ui.wizard.WizardScreen
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 
-/** 主区页面 */
-enum class MainSection { CHAT, CONFIG, WIZARD, DEMO }
+/** 主区页面（向导页已删，20261213 用户拍板：配置页已足够承载添加连接，四步向导成为多余入口） */
+enum class MainSection { CHAT, CONFIG, DEMO }
 
 /**
  * 主界面（rikkahub 式布局）：左上汉堡 → 抽屉会话栏（默认折叠）；
- * 会话栏底部为「配置」「向导」入口；主区常驻聊天（选中会话后直接展示）。
+ * 会话栏底部为「配置」入口；主区常驻聊天（选中会话后直接展示）。
  *
  * 任务 702 B⑤：[initialShareText] 非空时（系统分享 ACTION_SEND 进入）自动新建草稿会话
  * 并预填输入框；无可用连接时丢弃文本走空态引导；消费完回调 [onShareConsumed]。
@@ -175,7 +174,6 @@ fun MainScreen(
                             when (section) {
                                 MainSection.CHAT -> selectedSession?.session?.title ?: "会话"
                                 MainSection.CONFIG -> "配置"
-                                MainSection.WIZARD -> "向导"
                                 MainSection.DEMO -> "演示"
                             },
                             maxLines = 1,
@@ -215,8 +213,9 @@ fun MainScreen(
                             modifier = Modifier.padding(padding),
                             // null（尚未读到连接）按「没有连接」显示，读到后立即纠正；避免启动瞬间闪一下错误文案
                             hasConnection = hasConnection == true,
+                            // 空态「添加连接」直接落配置页（向导已删，配置页的连接管理承载添加/编辑/测试）
                             onAddConnection = {
-                                section = MainSection.WIZARD
+                                section = MainSection.CONFIG
                                 scope.launch { drawerState.close() }
                             },
                             onOpenDrawer = { scope.launch { drawerState.open() } },
@@ -225,13 +224,6 @@ fun MainScreen(
                 }
 
                 MainSection.CONFIG -> ConfigScreen(Modifier.padding(padding))
-                MainSection.WIZARD -> WizardScreen(
-                    Modifier.padding(padding),
-                    onDone = {
-                        section = MainSection.CHAT
-                        scope.launch { drawerState.close() }
-                    },
-                )
                 MainSection.DEMO -> DemoChatScreen(onBack = { section = MainSection.CHAT })
             }
         }
@@ -273,10 +265,6 @@ fun MainScreen(
                     },
                     onOpenConfig = {
                         section = MainSection.CONFIG
-                        scope.launch { drawerState.close() }
-                    },
-                    onOpenWizard = {
-                        section = MainSection.WIZARD
                         scope.launch { drawerState.close() }
                     },
                     onNewSessionCreated = { profile ->

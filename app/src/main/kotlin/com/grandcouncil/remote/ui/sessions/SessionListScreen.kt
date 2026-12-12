@@ -95,13 +95,13 @@ import kotlin.math.roundToInt
 
 /**
  * 会话抽屉栏（rikkahub 式）：设备筛选 + 状态筛选 + 会话列表（日期分组）。
- * 底部固定「配置」「向导」入口。默认由汉堡菜单折叠，展开后占左侧。
+ * 底部固定「配置」入口（向导页已删，20261213：配置页已足够承载添加连接）。
+ * 默认由汉堡菜单折叠，展开后占左侧。
  */
 @Composable
 fun SessionDrawerContent(
     onSelectSession: (AggregatedSession) -> Unit,
     onOpenConfig: () -> Unit,
-    onOpenWizard: () -> Unit,
     onNewSessionCreated: (ConnectionProfile) -> Unit = {},
     viewModel: SessionListViewModel = viewModel(
         factory = SessionListViewModelFactory(LocalContext.current.applicationContext),
@@ -198,7 +198,7 @@ fun SessionDrawerContent(
                 ) {
                     Text("⚔", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "还没有连接，先去「向导」添加",
+                        "还没有连接，先去「配置」添加",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 6.dp),
@@ -265,14 +265,11 @@ fun SessionDrawerContent(
             }
         }
 
-        // 底部：配置 / 向导 入口
+        // 底部：配置 入口（向导按钮已删——配置页承载连接的添加/编辑/测试全流程）
         HorizontalDivider()
-        Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(8.dp)) {
             TextButton(onClick = onOpenConfig, modifier = Modifier.weight(1f)) {
                 Text("⚙ 配置")
-            }
-            TextButton(onClick = onOpenWizard, modifier = Modifier.weight(1f)) {
-                Text("🧭 向导")
             }
         }
     }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -99,9 +100,13 @@ fun ConnectionScreen(
         ProfileEditorDialog(
             initial = if (state.isNewEditor) null else profile,
             onDismiss = { viewModel.closeEditor() },
-            onSave = { viewModel.saveWithTest(it) },
+            onTest = { viewModel.testDraft(it) },
+            onSave = { viewModel.saveDraft(it) },
+            onDraftEdited = { viewModel.onDraftEdited() },
             saving = state.saving,
             editorError = state.editorError,
+            editorTestResults = state.editorTestResults,
+            testPassed = state.editorTestPassed,
         )
     }
 }
@@ -249,9 +254,13 @@ private fun ProfileItem(
 private fun ProfileEditorDialog(
     initial: ConnectionProfile?,
     onDismiss: () -> Unit,
+    onTest: (ConnectionProfile) -> Unit,
     onSave: (ConnectionProfile) -> Unit,
+    onDraftEdited: () -> Unit,
     saving: Boolean = false,
     editorError: String? = null,
+    editorTestResults: List<ConnectionTester.TestResult> = emptyList(),
+    testPassed: Boolean = false,
 ) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var baseUrl by remember { mutableStateOf(initial?.baseUrl ?: "") }
@@ -275,6 +284,7 @@ private fun ProfileEditorDialog(
             if (scannedToken != null) {
                 token = scannedToken
             }
+            onDraftEdited()
         }
     }
     // tl1552 子项A：最近链接（地址+时间，一键回填含 token 拆分；带清空入口）
@@ -289,6 +299,58 @@ private fun ProfileEditorDialog(
             // tl1552：内容可滚动——最近链接行加入后对话框固定高度装不下，不滚动会把
             // 其后所有行整体裁掉不可见（顺带修复旧版帮助文案被裁）。
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                // C3 体验强化（20261213）：保存前测试的逐层实时结果放表单顶部——
+                // 「测试中」期间同向导式逐层出现 ✓/✗，用户能看到进行到哪一层、卡在哪层，
+                // 不再是只变按钮的 12s 黑等待；测试/保存分离后通过态也有明确提示。
+                if (saving || editorTestResults.isNotEmpty() || editorError != null || testPassed) {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                        if (saving) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                                Text(
+                                    "正在测试连接…",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(start = 8.dp),
+                                )
+                            }
+                        }
+                        editorTestResults.forEach { result ->
+                            val mark = if (result.success) "✓" else "✗"
+                            val color = if (result.success) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.error
+                            Text(
+                                "$mark ${result.step.title}：${result.message}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = color,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                        if (editorError != null) {
+                            Text(
+                                editorError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                        if (testPassed && !saving) {
+                            Text(
+                                "✓ 测试通过，可以保存",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                        if (!saving && !testPassed && editorError == null && baseUrl.isNotBlank() && token.isNotBlank()) {
+                            Text(
+                                "先点「测试」，通过后才能保存",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                    }
+                }
                 // tl1539 简化：接入方式科普——本质都是「地址+访问令牌」两样，三种填法殊途同归
                 // 文案与「使用指南」对齐：地址和令牌都在电脑端 Reasonix 桌面版的同一个页面获取
                 Text(
@@ -303,9 +365,15 @@ private fun ProfileEditorDialog(
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
                 OutlinedField(stringResource(R.string.field_name), name) { name = it }
-                // 核心两框（tl1539 简化：只此两样必填）
-                OutlinedField(stringResource(R.string.field_base_url), baseUrl) { baseUrl = it }
-                OutlinedField(stringResource(R.string.field_token), token) { token = it }
+                // 核心两框（tl1539 简化：只此两样必填）；连接字段变更 → 已通过的测试作废须重测
+                OutlinedField(stringResource(R.string.field_base_url), baseUrl) {
+                    baseUrl = it
+                    onDraftEdited()
+                }
+                OutlinedField(stringResource(R.string.field_token), token) {
+                    token = it
+                    onDraftEdited()
+                }
                 // 三入口：剪贴板解析 / 扫码（扫码页内含相册选图）
                 val entryScope = rememberCoroutineScope()
                 val entryContext = LocalContext.current
@@ -326,6 +394,7 @@ private fun ProfileEditorDialog(
                             if (text.isNotEmpty() && isValidPairUrl(clean)) {
                                 baseUrl = clean
                                 if (scanned != null) token = scanned
+                                onDraftEdited()
                                 android.widget.Toast.makeText(entryContext, "已从剪贴板填入地址与令牌", android.widget.Toast.LENGTH_SHORT).show()
                             } else {
                                 android.widget.Toast.makeText(entryContext, "剪贴板无有效连接（先在电脑端点「复制连接」）", android.widget.Toast.LENGTH_SHORT).show()
@@ -413,6 +482,7 @@ private fun ProfileEditorDialog(
                                     if (link.token.isNotBlank()) {
                                         token = link.token
                                     }
+                                    onDraftEdited()
                                 },
                                 label = {
                                     Text(
@@ -435,7 +505,10 @@ private fun ProfileEditorDialog(
                                 // 地址为空或仍是模板地址时才填入，避免覆盖用户手填
                                 val isTemplate =
                                     com.grandcouncil.remote.connection.ConnectionType.entries.any { it.exampleUrl == baseUrl }
-                                if (baseUrl.isBlank() || isTemplate) baseUrl = option.exampleUrl
+                                if (baseUrl.isBlank() || isTemplate) {
+                                    baseUrl = option.exampleUrl
+                                    onDraftEdited()
+                                }
                             },
                             label = { Text(option.label) },
                         )
@@ -454,39 +527,55 @@ private fun ProfileEditorDialog(
                     color = MaterialTheme.colorScheme.tertiary,
                     modifier = Modifier.padding(top = 4.dp),
                 )
-                // C3 保存前必测：失败原因展示
-                if (editorError != null) {
-                    Text(
-                        editorError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                }
+                // C3 失败原因已移至表单顶部（editorTestResults 区），此处不再重复
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
-                    val id = initial?.id ?: ConnectionProfile.newId()
-                    onSave(
-                        ConnectionProfile(
-                            id = id,
-                            name = name.ifBlank { baseUrl },
-                            agentType = agentType,
-                            type = connectionType,
-                            baseUrl = baseUrl,
-                            authMode = com.grandcouncil.remote.connection.AuthMode.TOKEN,
-                            projectId = projectId.trim().ifBlank { null },
-                            token = token.trim(),
-                            password = "",
-                            timeoutMs = timeout.toLongOrNull() ?: 10_000L,
+            // 测试/保存分离（20261213 用户规格）：「测试」显式跑诊断给结果提醒，
+            // 通过后才放行「保存」；保存时不再重复测试
+            Row {
+                val draftReady = baseUrl.isNotBlank() && token.isNotBlank() && !saving
+                TextButton(
+                    enabled = draftReady,
+                    onClick = {
+                        onTest(
+                            ConnectionProfile(
+                                id = initial?.id ?: ConnectionProfile.newId(),
+                                name = name.ifBlank { baseUrl },
+                                agentType = agentType,
+                                type = connectionType,
+                                baseUrl = baseUrl,
+                                authMode = com.grandcouncil.remote.connection.AuthMode.TOKEN,
+                                projectId = projectId.trim().ifBlank { null },
+                                token = token.trim(),
+                                password = "",
+                                timeoutMs = timeout.toLongOrNull() ?: 10_000L,
+                            )
                         )
-                    )
-                },
-                // tl1539 简化：地址与令牌都非空才可保存（不再允许无 token 认证）
-                enabled = baseUrl.isNotBlank() && token.isNotBlank() && !saving,
-            ) { Text(if (saving) "测试中…" else stringResource(R.string.connections_save)) }
+                    },
+                ) { Text(if (saving) "测试中…" else "测试") }
+                TextButton(
+                    modifier = Modifier.padding(start = 4.dp),
+                    onClick = {
+                        onSave(
+                            ConnectionProfile(
+                                id = initial?.id ?: ConnectionProfile.newId(),
+                                name = name.ifBlank { baseUrl },
+                                agentType = agentType,
+                                type = connectionType,
+                                baseUrl = baseUrl,
+                                authMode = com.grandcouncil.remote.connection.AuthMode.TOKEN,
+                                projectId = projectId.trim().ifBlank { null },
+                                token = token.trim(),
+                                password = "",
+                                timeoutMs = timeout.toLongOrNull() ?: 10_000L,
+                            )
+                        )
+                    },
+                    // 测试通过才放行保存（VM 侧 saveDraft 再做一道防御校验）
+                    enabled = draftReady && testPassed,
+                ) { Text(stringResource(R.string.connections_save)) }
+            }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.connections_cancel)) }
