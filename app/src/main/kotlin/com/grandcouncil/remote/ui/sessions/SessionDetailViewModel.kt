@@ -215,33 +215,40 @@ class SessionDetailViewModel(
     }
 
     override fun onCleared() {
-        // 任务 538 + 702 A②：离开会话统一释放设备级租约（会话级 /release-session 路径已删除；
-        // serve 端 freeLeaseIfDeviceHeld 据此释放锁，桌面端立即恢复可写）。
+        // 任务 538 + 702 A②：离开会话统一释放租约（会话级 /release-session 路径已删除）。
+        // G2（tl1854 R5/S2 客户端配套，20261212）：释放带当前会话名——serve 端 releaseDeviceSession
+        // 只摘掉这个会话（多会话并持时不连坐其他会话）；老 serve 忽略 name 走设备级（行为不变）。
         // 注意本回调是 onCleared（导航退出/Activity 销毁）而非 onStop：仅切后台时 VM 存活、
         // 心跳协程继续跑，接管链不断（行为矩阵见 repository/LeasePolicy.kt）。
         // 失败静默：serve 端仍有 90s 过期兜底。
         kotlinx.coroutines.GlobalScope.launch {
-            repository.releaseDeviceLease(profile, profile.projectId)
+            repository.releaseDeviceLease(profile, profile.projectId, session?.id)
         }
         super.onCleared()
     }
 
-    /** 设备租约心跳（间隔见 LeasePolicy.HEARTBEAT_INTERVAL_MS；90s 无心跳 → serve 释放整个设备租约） */
+    /** 设备租约心跳（间隔见 LeasePolicy.HEARTBEAT_INTERVAL_MS；90s 无心跳 → serve 释放租约）。
+     *  G1（tl1854 R5/S1 会话级互斥守卫的客户端配套，20261212）：心跳是「远程设备正在使用会话」的
+     *  存活信号——serve 端 remoteDeviceHoldsWrite 按前台会话名查心跳覆盖，未持有也发会让 serve
+     *  把该设备记为前台同名会话的占用方，桌面端在该会话上被互斥守卫锁写（手机只是进页面看看，
+     *  电脑却打不了字，直到 90s 过期）。所以只在持有态（本页获取且未交还）发；未持有循环空转零请求。 */
     fun startHeartbeat() {
         val s = session ?: return
         viewModelScope.launch {
             while (isActive) {
-                repository.heartbeat(profile, profile.projectId, s.id)
+                if (heldLocally()) {
+                    repository.heartbeat(profile, profile.projectId, s.id)
+                }
                 delay(LeasePolicy.HEARTBEAT_INTERVAL_MS)
             }
         }
     }
 
-    /** 主动释放所有权（显式按钮；任务 538：统一走设备级租约释放，桌面端立即可重新获取） */
+    /** 主动释放所有权（显式按钮「交还给电脑」；G2：带会话名走 serve 端会话级释放，见 onCleared 注） */
     fun releaseOwnership() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(releasingOwnership = true, releaseMessage = null)
-            repository.releaseDeviceLease(profile, profile.projectId)
+            repository.releaseDeviceLease(profile, profile.projectId, session?.id)
                 .onSuccess {
                     _uiState.value = _uiState.value.copy(
                         releasingOwnership = false,

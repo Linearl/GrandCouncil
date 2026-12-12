@@ -67,15 +67,24 @@ class SessionRepository {
             )
         }
 
-    /** POST /heartbeat release — onStop 立即释放整个设备租约（不等 90s 过期；任务 36 Phase 2）。
-     *  任务 538：这是唯一的释放路径（设备级）——会话级 /release-session 已删除，
-     *  serve 端 freeLeaseIfDeviceHeld 会据此释放锁并通知桌面端恢复可写。 */
-    suspend fun releaseDeviceLease(profile: ConnectionProfile, projectId: String?): Result<Unit> =
+    /** POST /heartbeat release — 离开会话页/交还给电脑时立即释放租约（不等 90s 过期）。
+     *  G2（tl1854 R5/S2 客户端配套，20261212）：[sessionName] 非空时只释放该会话（serve 端
+     *  releaseDeviceSession：多会话并持时不连坐其他会话）；null/空 = 整设备释放（legacy 行为）。
+     *  serve 端按 body 有无 name 分流，老 serve 忽略 name 字段走设备级——GC 不需要探测版本，
+     *  新旧服务端都安全。 */
+    suspend fun releaseDeviceLease(
+        profile: ConnectionProfile,
+        projectId: String?,
+        sessionName: String? = null,
+    ): Result<Unit> =
         runCatching {
             HttpClientFactory.createApi(profile.copy(projectId = projectId)).heartbeat(
                 buildJsonObject {
                     put("device_id", JsonPrimitive(DeviceIdentity.id()))
                     put("release", JsonPrimitive(true))
+                    if (!sessionName.isNullOrBlank()) {
+                        put("name", JsonPrimitive(sessionName))
+                    }
                 },
             )
         }
