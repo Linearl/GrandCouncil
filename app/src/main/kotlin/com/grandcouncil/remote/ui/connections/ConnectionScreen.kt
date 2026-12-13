@@ -349,6 +349,38 @@ private fun ProfileEditorDialog(
                                 modifier = Modifier.padding(top = 4.dp),
                             )
                         }
+                        // 20261213 公网诊断版：一键复制逐层诊断结果（含版本/时间/目标），
+                        // 供把读数原样回传——导出日志功能的第一片（剪贴板），文件导出下轮
+                        if (!saving && editorTestResults.isNotEmpty()) {
+                            val diagClipboard = LocalClipboardManager.current
+                            val diagVersion = remember(editorContext) {
+                                try {
+                                    editorContext.packageManager
+                                        .getPackageInfo(editorContext.packageName, 0).versionName
+                                } catch (e: Exception) {
+                                    "?"
+                                }
+                            }
+                            TextButton(onClick = {
+                                val text = buildString {
+                                    appendLine(
+                                        "GC 连接诊断 v$diagVersion " + java.text.SimpleDateFormat(
+                                            "MM-dd HH:mm:ss",
+                                            java.util.Locale.getDefault(),
+                                        ).format(java.util.Date()),
+                                    )
+                                    appendLine("目标: $baseUrl")
+                                    editorTestResults.forEach { r ->
+                                        val mark = if (r.success) (if (r.warn) "△" else "✓") else "✗"
+                                        appendLine("$mark ${r.step.title}：${r.message}")
+                                    }
+                                }
+                                diagClipboard.setText(AnnotatedString(text))
+                                android.widget.Toast.makeText(editorContext, "已复制诊断结果", android.widget.Toast.LENGTH_SHORT).show()
+                            }) {
+                                Text("复制诊断结果", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
                     }
                 }
                 // tl1539 简化：接入方式科普——本质都是「地址+访问令牌」两样，三种填法殊途同归

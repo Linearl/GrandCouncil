@@ -95,11 +95,14 @@ class ConnectionViewModel(
                 results += result
                 _uiState.value = _uiState.value.copy(editorTestResults = results.toList())
             }
-            val ok = results.isNotEmpty() && results.all { it.success }
+            // 20261213 公网诊断版：信息层（blocking=false，公网对照/路由出口）如实显示
+            // 但不计入保存门——手机没公网不该拦一个局域网连接的保存
+            val firstBlockFail = results.firstOrNull { it.blocking && !it.success }
+            val ok = results.isNotEmpty() && firstBlockFail == null
             _uiState.value = _uiState.value.copy(
                 saving = false,
                 editorTestPassed = ok,
-                editorError = if (ok) null else "测试未通过：${results.lastOrNull()?.message ?: "未知错误"}——调整地址或网络后点「测试」重测",
+                editorError = if (ok) null else "测试未通过：${firstBlockFail?.message ?: "未知错误"}——调整地址或网络后点「测试」重测",
             )
         }
     }

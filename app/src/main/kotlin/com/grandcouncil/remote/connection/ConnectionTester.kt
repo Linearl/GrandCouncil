@@ -12,12 +12,17 @@ import java.net.Socket
 import java.net.URI
 
 /**
- * 连接测试四层诊断 + 能力探测层（任务 7，借鉴 opencode-mobile diagnostics）：
- * 0. 设备网络（公网 204 探测——区分"设备没网"）
- * 1. 网络可达（TCP 连通，12s 交互快超时——坏 IP 快速失败）
- * 2. 认证（HTTP 401/403，区分"未发凭据"与"被拒"）
- * 3. 协议握手（GET /status 确认是 serve）
- * 4. 能力探测（GET /capabilities——能力清单展示 + 协议兼容警告；信息层，永不判失败）
+ * 连接测试诊断（任务 7 四层 + 20261213 公网诊断版重排）：
+ * 0a. 公网HTTP（国内 204 探测点——信息层，不阻断不计入保存门）
+ * 0b. 公网TCP（223.5.5.5:443 裸 socket，镜像局域网层形态——信息层）
+ * 0c. 路由出口（系统为该目标挑的源 IP，WiFi/蜂窝一目了然——信息层）
+ * 1.  网络可达（TCP 连通，12s 交互快超时——坏 IP 快速失败）
+ * 2.  认证（HTTP 401/403，区分"未发凭据"与"被拒"）
+ * 3.  协议握手（GET /status 确认是 serve）
+ * 4.  能力探测（GET /capabilities——能力清单展示 + 协议兼容警告；信息层，永不判失败）
+ *
+ * 信息层旧版教训：原第 0 层用 google gstatic——国内网络常态不通，而失败被静默降级为
+ * 「未验证」仍打绿勾，读数不可靠。诊断版公网层换国内探测点并如实显示 ✓/✗。
  *
  * 失败文案"人话化"：URL 格式错 / 设备无网 / 主机不可达 / TLS / 超时 / 认证失败 / 非 serve。
  */
@@ -27,7 +32,9 @@ class ConnectionTester(
 ) {
 
     sealed class Step(val title: String) {
-        data object DeviceNetwork : Step("设备网络")
+        data object PublicHttp : Step("公网HTTP")
+        data object PublicSocket : Step("公网TCP")
+        data object Route : Step("路由出口")
         data object Network : Step("网络可达")
         data object Authentication : Step("认证")
         data object Handshake : Step("协议握手")
@@ -42,14 +49,18 @@ class ConnectionTester(
         /** 任务 7：警示态——连接可用但能力受限（旧 serve / 探测失败 / 协议偏差）。
          *  计入通过（不阻断保存与向导），UI 用警示色与纯通过区分。 */
         val warn: Boolean = false,
+        /** 20261213 公网诊断版：false=信息层（公网对照/路由出口）——如实显示 ✓/✗，
+         *  但不计入保存门（手机没公网不该拦一个局域网连接的保存）。 */
+        val blocking: Boolean = true,
     )
 
     /** 交互式测试超时（12s，opencode-mobile 教训：业务超时 30s 是首启流失元凶） */
     private val interactiveTimeoutMs = 12_000L
 
     /**
-     * 依次执行四层诊断 + 能力探测，返回全部结果（失败即停止；能力探测层除外，见其注释）。
-     * [onResult] 供 UI 逐步展示。
+     * 依次执行诊断层 + 连接层，返回全部结果（逐层实时回调 [onResult]）。
+     * 信息层（公网对照/路由出口）失败不中断后续层——诊断价值恰恰在失败对照；
+     * 连接层（TCP → 认证/握手）失败即停；能力探测层永不判失败。
      */
     suspend fun test(
         profile: ConnectionProfile,
@@ -57,25 +68,40 @@ class ConnectionTester(
     ): List<TestResult> = withContext(Dispatchers.IO) {
         val results = mutableListOf<TestResult>()
 
-        // ---- 第 0 层：设备网络 ----
-        val deviceResult = testDeviceNetwork(profile)
-        results += deviceResult
-        onResult(deviceResult)
-        if (!deviceResult.success) return@withContext results
+        // ---- 信息层 0a：公网HTTP（国内 204 探测点） ----
+        val pubHttp = testPublicHttp()
+        results += pubHttp
+        onResult(pubHttp)
 
-        // ---- 第 1 层：TCP 连通 ----
+        // ---- 信息层 0b：公网TCP（223.5.5.5:443，裸 socket 形态与局域网层同构） ----
+        val pubSocket = testPublicSocket()
+        results += pubSocket
+        onResult(pubSocket)
+
+        // ---- 信息层 0c：路由出口（系统为该目标挑的源 IP） ----
+        val parsedUrl: URI? = try { URI(profile.normalizedBaseUrl()) } catch (e: Exception) { null }
+        val routeHost = parsedUrl?.host
+        if (parsedUrl != null && routeHost != null) {
+            val routePort = parsedUrl.port.takeIf { it > 0 }
+                ?: if (parsedUrl.scheme == "https") 443 else 80
+            val route = testRoute(routeHost, routePort)
+            results += route
+            onResult(route)
+        }
+
+        // ---- 连接层 1：TCP 连通 ----
         val tcpResult = testTcp(profile)
         results += tcpResult
         onResult(tcpResult)
         if (!tcpResult.success) return@withContext results
 
-        // ---- 第 2+3 层：带凭据请求 GET /status ----
+        // ---- 连接层 2+3：带凭据请求 GET /status ----
         val httpResult = testHandshake(profile)
         results += httpResult
         onResult(httpResult)
         if (!httpResult.success) return@withContext results
 
-        // ---- 第 4 层：能力探测（GET /capabilities，信息层永不判失败） ----
+        // ---- 信息层 4：能力探测（GET /capabilities，永不判失败） ----
         val capResult = testCapabilities(profile)
         results += capResult
         onResult(capResult)
@@ -83,21 +109,72 @@ class ConnectionTester(
         results
     }
 
-    /** 设备网络探针：公网 204（google generate_204；国内可用性由失败分类兜底） */
-    private fun testDeviceNetwork(profile: ConnectionProfile): TestResult {
-        val client = HttpClientFactory.createOkHttp(profile.copy(timeoutMs = interactiveTimeoutMs))
-        val request = Request.Builder().url("https://www.gstatic.com/generate_204").get().build()
+    /** 公网HTTP 探测：国内 204 端点（小米连通性探测；google gstatic 在国内网络常态不可达） */
+    private fun testPublicHttp(): TestResult {
+        val client = okhttp3.OkHttpClient.Builder()
+            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        val request = Request.Builder()
+            .url("http://connect.rom.miui.com/generate_204")
+            .get()
+            .build()
         return try {
             client.newCall(request).execute().use { response ->
-                if (response.isSuccessful) {
-                    TestResult(Step.DeviceNetwork, true, "设备网络正常")
+                if (response.code == 204) {
+                    TestResult(Step.PublicHttp, true, "公网HTTP正常（国内探测点 204）", blocking = false)
                 } else {
-                    TestResult(Step.DeviceNetwork, false, "设备网络异常（HTTP ${response.code}）")
+                    TestResult(Step.PublicHttp, false, "公网HTTP异常（HTTP ${response.code}）", blocking = false)
                 }
             }
         } catch (e: Exception) {
-            // 网络探测失败不阻断后续测试（可能是代理/区域限制），降级为"未验证"
-            TestResult(Step.DeviceNetwork, true, "设备网络未验证（${e.message?.take(40) ?: "探测失败"}）")
+            TestResult(
+                Step.PublicHttp, false,
+                "公网HTTP不通（${e.message?.take(50) ?: e.javaClass.simpleName}）——手机当前可能没有任何可用网络",
+                blocking = false,
+            )
+        }
+    }
+
+    /** 公网TCP 探测：223.5.5.5:443（阿里 DNS）；成功时报本机出口 IP */
+    private fun testPublicSocket(): TestResult {
+        return try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("223.5.5.5", 443), 5_000)
+                val local = socket.localAddress.hostAddress ?: "未知"
+                TestResult(Step.PublicSocket, true, "公网TCP正常（本机出口 $local）", blocking = false)
+            }
+        } catch (e: Exception) {
+            TestResult(
+                Step.PublicSocket, false,
+                "公网TCP不通（${e.message?.take(50) ?: e.javaClass.simpleName}）",
+                blocking = false,
+            )
+        }
+    }
+
+    /**
+     * 路由出口探测：UDP connect 不发包但触发系统选路，localAddress 即系统为该目标
+     * 挑的源 IP——直接回答「GC 的流量走的是 WiFi 网卡还是蜂窝网卡」。
+     */
+    private fun testRoute(host: String, port: Int): TestResult {
+        val source = try {
+            java.net.DatagramSocket().use { ds ->
+                ds.connect(InetSocketAddress(host, port))
+                ds.localAddress.hostAddress
+            }
+        } catch (e: Exception) {
+            null
+        }
+        return if (source.isNullOrBlank() || source == "0.0.0.0") {
+            TestResult(Step.Route, false, "系统没有到 $host:$port 的路由（无可用出口）", blocking = false)
+        } else {
+            val hint = when {
+                source.startsWith("192.168.") -> "（WiFi 局域网网卡）"
+                source.startsWith("127.") -> "（本机回环）"
+                else -> "（非 192.168.x——流量不在 WiFi 网卡上！多为蜂窝出口）"
+            }
+            TestResult(Step.Route, true, "到目标的出口 IP：$source $hint", blocking = false)
         }
     }
 
