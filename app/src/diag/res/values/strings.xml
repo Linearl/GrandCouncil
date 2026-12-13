@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  diag 诊断通道（20261213）：换包名 com.grandcouncil.remote.diag 对照「按应用的网络规则」，
+  应用名区分桌面图标，与正式包（GrandCouncil）并存安装互不覆盖。
+-->
+<resources>
+    <string name="app_name">GC诊断</string>
+</resources>

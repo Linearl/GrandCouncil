@@ -28,7 +28,7 @@ android {
         create("diag") {
             dimension = "channel"
             applicationIdSuffix = ".diag"
-            resValue("string", "app_name", "GC诊断")
+            // 应用名区分走 src/diag/res 源集覆盖（AGP 9 默认禁 flavor resValue）
         }
     }
 
