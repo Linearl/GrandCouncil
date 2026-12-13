@@ -16,6 +16,22 @@ android {
         versionName = "0.1.05"
     }
 
+    // 20261213 诊断通道：真机连接超时定谳为「按应用的网络规则放公网、拦局域网段」，且
+    // 彻底卸载重装（新 uid）后规则照常生效——说明规则按包名/侧载身份在安装时重新套用，
+    // 不是残留脏状态。diag flavor 换包名（com.grandcouncil.remote.diag）给出全新身份档案：
+    // 用于实锤规则键控对象（包名级 vs 全侧载包级），兼作可用后备包。与正式包并存不互覆盖。
+    flavorDimensions += "channel"
+    productFlavors {
+        create("standard") {
+            dimension = "channel"
+        }
+        create("diag") {
+            dimension = "channel"
+            applicationIdSuffix = ".diag"
+            resValue("string", "app_name", "GC诊断")
+        }
+    }
+
     // 统一 release 签名：本地与 CI 共用一把 key，避免不同签名覆盖安装被拦截。
     // keystore 从环境变量读；缺省回退 debug 签名（开发/未配置密钥时不打断构建）。
     signingConfigs {
