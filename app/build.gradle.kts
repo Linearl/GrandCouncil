@@ -12,8 +12,8 @@ android {
         applicationId = "com.grandcouncil.remote"
         minSdk = 26
         targetSdk = 37
-        versionCode = 6
-        versionName = "0.1.05"
+        versionCode = 7
+        versionName = "0.1.06"
     }
 
     // 20261213 诊断通道：真机连接超时定谳为「按应用的网络规则放公网、拦局域网段」，且

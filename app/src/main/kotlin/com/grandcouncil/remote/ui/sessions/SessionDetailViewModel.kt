@@ -394,9 +394,14 @@ class SessionDetailViewModel(
     /** 常开事件流：聊天/审批/状态全部由它驱动（SSE 为唯一真相源；断线自动重连） */
     private fun observeEvents() {
         viewModelScope.launch {
+            // 重试风暴治理（20261214）：断线重连从固定 3s 改指数退避（3s→6s→…→60s 封顶），
+            // 任一事件到达即归零——目标不可达时不再以 3s 节奏持续制造新建连接
+            //（AP 客户端会话表/conntrack 压力源；网关根 /events 404 循环同被治理）
+            var reconnectAttempt = 0
             while (true) {
                 try {
                     sseClient.events(SseClient.eventsUrl(profile)).collect { event ->
+                        reconnectAttempt = 0
                         // 任何事件到达 → 清除排队提示
                         if (_uiState.value.queued) {
                             _uiState.value = _uiState.value.copy(queued = false)
@@ -506,10 +511,15 @@ class SessionDetailViewModel(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // 事件流断开（网络/服务重启）：保持已渲染内容，3s 后重连
-                _uiState.value = _uiState.value.copy(statusText = "事件流断开，重连中…")
+                // 事件流断开（网络/服务重启）：保持已渲染内容，指数退避后重连
+                //（3s→6s→12s→24s→48s→60s 封顶；不可达时不再以固定 3s 节奏制造新建连接）
+                reconnectAttempt++
+                val wait = (3000L shl (reconnectAttempt - 1).coerceAtMost(5)).coerceAtMost(60_000L)
+                _uiState.value = _uiState.value.copy(
+                    statusText = "事件流断开，${wait / 1000}s 后重连（第 $reconnectAttempt 次）…",
+                )
+                delay(wait)
             }
-                delay(3000)
             }
         }
     }

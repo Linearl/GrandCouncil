@@ -49,11 +49,26 @@ class SessionRepository {
     /** 懒加载某项目的会话列表（经 /p/<projectId>/sessions，只读取不复用/不接管） */
     // 项目会话列表承载会话标题/时间/状态，慢速链路（节点小宝 2Mbps）下数据量最大，最容易超时。
     // 用专属 45s，且不依赖用户保存的 timeoutMs（旧连接可能是 10s/20s）。
-    suspend fun listSessionsForProject(profile: ConnectionProfile, projectId: String): Result<List<RemoteSession>> =
-        runCatching {
+    // 20261214 件B：stopped 项目首次展开要冷启动 serve（实测 ~28s 才回 200），spawn 期间
+    // 网关对并发请求秒回 503 "project serve not ready"（gateway.go Port==0 竞态）——
+    // 503 自动等 3s 重试一次覆盖竞态窗口（重试时 serve 多半已 ready）。
+    suspend fun listSessionsForProject(profile: ConnectionProfile, projectId: String): Result<List<RemoteSession>> {
+        val attempt = runCatching {
+            AgentAdapterFactory.create(profile.copy(projectId = projectId, timeoutMs = 45_000L)).listSessions()
+        }
+        val sessions = attempt.getOrNull()
+        if (sessions != null) {
+            return Result.success(sessions.filter { s -> !s.path.contains("-recovery-") })
+        }
+        val is503 = attempt.exceptionOrNull() is retrofit2.HttpException &&
+            (attempt.exceptionOrNull() as retrofit2.HttpException).code() == 503
+        if (!is503) return attempt
+        delay(3_000L)
+        return runCatching {
             AgentAdapterFactory.create(profile.copy(projectId = projectId, timeoutMs = 45_000L)).listSessions()
                 .filter { s -> !s.path.contains("-recovery-") }
         }
+    }
 
     /** 显式接管会话（用户点「接管」按钮才触发；POST /p/<projectId>/takeover-session，body {"name","from"}） */
     /** POST /heartbeat — 设备租约心跳（任务 36 Phase 2：按 deviceID 分组，serve 端 90s 无心跳自动释放整个设备租约） */
