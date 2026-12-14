@@ -100,6 +100,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
@@ -1213,6 +1214,9 @@ private fun MessageItem(
 
         else -> {
             val isUser = message.role == Role.USER
+            // 20261214 平板横屏宽度修复（对齐桌面规格）：user 气泡上限 80% 窗口宽
+            //（本项目 Compose 的 fillMaxWidth 无 fill 参数，用 screenWidthDp 折算）
+            val userBubbleMaxWidth = (LocalConfiguration.current.screenWidthDp * 0.8f).dp
             // 头像分列：assistant 左（🤖 圆底）、user 右（🧑）；NOTICE/TOOL 无头像
             val avatar = @Composable {
                 Box(
@@ -1249,9 +1253,8 @@ private fun MessageItem(
                     else MaterialTheme.colorScheme.surfaceVariant,
                     shape = MaterialTheme.shapes.large,
                     // 20261214 平板横屏宽度修复（对齐桌面规格）：agent 消息接近窗口全宽
-                    // （原硬顶 320dp 在宽屏成窄条）；user 消息最大 80%（内容不足时贴内容，
-                    // fill=false 只抬上限不强制撑满）
-                    modifier = if (isUser) Modifier.fillMaxWidth(0.8f, fill = false)
+                    // （原硬顶 320dp 在宽屏成窄条）；user 消息最大 80% 窗口宽（贴内容）
+                    modifier = if (isUser) Modifier.widthIn(max = userBubbleMaxWidth)
                     else Modifier.fillMaxWidth(),
                 ) {
                     Column(Modifier.padding(12.dp)) {
