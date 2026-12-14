@@ -1248,7 +1248,11 @@ private fun MessageItem(
                     color = if (isUser) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.surfaceVariant,
                     shape = MaterialTheme.shapes.large,
-                    modifier = Modifier.widthIn(max = 320.dp),
+                    // 20261214 平板横屏宽度修复（对齐桌面规格）：agent 消息接近窗口全宽
+                    // （原硬顶 320dp 在宽屏成窄条）；user 消息最大 80%（内容不足时贴内容，
+                    // fill=false 只抬上限不强制撑满）
+                    modifier = if (isUser) Modifier.fillMaxWidth(0.8f, fill = false)
+                    else Modifier.fillMaxWidth(),
                 ) {
                     Column(Modifier.padding(12.dp)) {
                         if (!isUser && !message.reasoning.isNullOrBlank()) {
@@ -1369,7 +1373,8 @@ private fun StreamingItem(streaming: StreamingMessage, density: DensityPreset = 
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 shape = MaterialTheme.shapes.large,
-                modifier = Modifier.widthIn(max = 340.dp),
+                // 平板横屏宽度修复（对齐桌面规格）：流式 agent 文本同 MessageItem 全宽
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 // 流式光标（文档 §1.2）：生成中文本末尾 ▍ 闪烁（500ms）
                 val cursorAlpha = rememberInfiniteTransition(label = "cursor").animateFloat(
