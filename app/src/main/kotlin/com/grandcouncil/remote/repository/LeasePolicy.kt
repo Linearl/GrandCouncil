@@ -12,8 +12,11 @@ package com.grandcouncil.remote.repository
  */
 object LeasePolicy {
 
-    /** 心跳间隔：15s（task 36 Phase 2 从 30s 收紧，任务书同款） */
-    const val HEARTBEAT_INTERVAL_MS = 15_000L
+    /**
+     * 心跳间隔：30s（20261214 用户拍板优化——serve 端 90s TTL 容 3 次丢失，
+     * 30s 绰绰有余；请求减半）。原 15s（task 36 Phase 2 从 30s 收紧）。
+     */
+    const val HEARTBEAT_INTERVAL_MS = 30_000L
 
     /** serve 端租约 TTL：90s 无心跳即释放整个设备租约（客户端只读此值做推导，不修改 serve 行为） */
     const val SERVE_LEASE_TTL_MS = 90_000L
