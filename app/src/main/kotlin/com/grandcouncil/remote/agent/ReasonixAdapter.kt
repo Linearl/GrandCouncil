@@ -11,12 +11,34 @@ import com.grandcouncil.remote.model.ToolCall
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
+/** tl2163 增量游标：客户端持有的历史前缀位置（count=条数，digest=前缀哈希链） */
+data class HistoryCursor(val count: Int, val digest: String)
+
+/** tl2163 游标存储（进程内，按会话 path 键控）。后续可扩展 DataStore 持久化。 */
+object HistoryCursorStore {
+    private val map = java.util.concurrent.ConcurrentHashMap<String, HistoryCursor>()
+    fun load(path: String): HistoryCursor? = map[path]
+    fun save(path: String, cursor: HistoryCursor?) {
+        if (cursor == null) map.remove(path) else map[path] = cursor
+    }
+}
+
+/** 解析 `X-History-Cursor: v1:<count>:<digest>` 头（tl2163 格式） */
+fun parseCursor(header: String): HistoryCursor? {
+    val parts = header.trim().split(":")
+    if (parts.size < 3) return null
+    val count = parts[1].toIntOrNull() ?: return null
+    val digest = parts[2]
+    return if (digest.isEmpty()) null else HistoryCursor(count, digest)
+}
+
 /**
  * Reasonix serve 适配实现（v1，26 端点协议 M0 已实测验证）。
  * M1 实现 listSessions + loadSessionHistory（只读）；其余方法走 AgentAdapter 默认实现。
  */
 class ReasonixAdapter(
     private val api: ReasonixApi,
+    private val historyCursorStore: HistoryCursorStore = HistoryCursorStore,
 ) : AgentAdapter {
 
     override val agentType: AgentType = AgentType.REASONIX
@@ -52,10 +74,55 @@ class ReasonixAdapter(
         // /history 返回「当前绑定会话」的历史——先 /resume 切换到目标会话
         // （会话被其他进程占用时 serve 返回 409，此处向上抛出由 UI 提示）
         api.resume(JsonObject(mapOf("path" to JsonPrimitive(session.path))))
-        return api.history()
-            // system 消息（如 20KB 的系统提示）不进入 UI
+        // tl2163 增量：带 cursor 取增量（首拉无 cursor 走全量），响应头 X-History-Cursor
+        // 标识客户端持有的前缀。响应体二义（全量数组 / 增量 envelope）按 JSON 顶层形态解析。
+        val cached = historyCursorStore.load(session.path)
+        val resp = if (cached != null) {
+            api.history(since = cached.count, prefix = cached.digest)
+        } else {
+            api.history()
+        }
+        val raw = resp.body()?.string().orEmpty()
+        val cursorHeader = resp.headers()["X-History-Cursor"]
+        // 解析：顶层是数组 → 全量；顶层是对象 → 增量 envelope（{head,reset,cursor,messages}）
+        val messages: List<HistoryMessageDto> = parseHistoryBody(raw)
+        val list = messages
             .filter { it.role != "system" }
             .map { it.toRemoteMessage() }
+        // 更新 cursor（全量与 envelope 响应都带 cursor）
+        if (cursorHeader != null) {
+            historyCursorStore.save(session.path, parseCursor(cursorHeader))
+        }
+        return list
+    }
+
+    /**
+     * 解析 /history 响应体：顶层数组（全量）或 envelope 对象（增量）。
+     * 两种形态的 messages 元素同构（HistoryMessageDto），统一返回 List。
+     */
+    private fun parseHistoryBody(raw: String): List<HistoryMessageDto> {
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+            val element = json.parseToJsonElement(raw)
+            when (element) {
+                is kotlinx.serialization.json.JsonArray ->
+                    json.decodeFromJsonElement(
+                        kotlinx.serialization.builtins.ListSerializer(HistoryMessageDto.serializer()),
+                        element,
+                    )
+                is kotlinx.serialization.json.JsonObject -> {
+                    val envelope = json.decodeFromJsonElement(
+                        com.grandcouncil.remote.api.dto.HistoryDeltaEnvelopeDto.serializer(),
+                        element,
+                    )
+                    envelope.messages
+                }
+                else -> emptyList()
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
     }
 }
 

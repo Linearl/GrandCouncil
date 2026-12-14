@@ -77,9 +77,22 @@ interface ReasonixApi {
     @POST("cancel")
     suspend fun cancel(@Body body: JsonObject = JsonObject(emptyMap())): Unit
 
-    /** GET /history — 当前绑定会话的对话历史（只读；切换会话用 /resume） */
+    /**
+     * GET /history — 当前绑定会话的对话历史（只读；切换会话用 /resume）。
+     *
+     * tl2163 增量机制（20261214 GC 接入）：响应头 `X-History-Cursor: v1:<count>:<digest>`
+     * 标识客户端持有的前缀；带 `since=<count>&prefix=<digest>` 返回增量 envelope
+     * `{head, reset, cursor, messages}`（reset=true 表示失配，messages 全量）。
+     * 不带参数时返回全量数组（旧客户端兼容路径）。
+     *
+     * 返回 ResponseBody：响应形态二义（全量数组 / 增量 envelope），调用方按 JSON 顶层
+     * 是数组还是对象解析（见 HistoryCursorStore 伴生解析函数）。
+     */
     @GET("history")
-    suspend fun history(): List<HistoryMessageDto>
+    suspend fun history(
+        @Query("since") since: Int? = null,
+        @Query("prefix") prefix: String? = null,
+    ): retrofit2.Response<okhttp3.ResponseBody>
 
     /** POST /resume — 切换到指定会话（body: {"path": "<会话文件绝对路径>"}，来自 /sessions 的 path；返回 204） */
     @POST("resume")

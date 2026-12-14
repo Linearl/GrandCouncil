@@ -84,6 +84,18 @@ data class HistoryMessageDto(
     val toolName: String? = null,
 )
 
+/**
+ * tl2163 增量 envelope（`GET /history?since=&prefix=` 响应体）。
+ * Messages 与全量数组元素同形态（HistoryMessageDto），失配时 reset=true 且 messages 全量。
+ */
+@Serializable
+data class HistoryDeltaEnvelopeDto(
+    val head: Int = 0,
+    val reset: Boolean = false,
+    val cursor: String = "",
+    val messages: List<HistoryMessageDto> = emptyList(),
+)
+
 @Serializable
 data class HistoryToolCallDto(
     val id: String = "",
