@@ -65,7 +65,11 @@ class MainActivity : FragmentActivity() {
         // 重建时二次 start 抛 EADDRINUSE 曾致启动 FATAL——debug API 是辅助面，
         // 端口被占时跳过即可（旧实例仍在服务），不得拖垮主程序。
         if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            debugApiServer = DebugApiServer(ConnectionStore(applicationContext), SessionRepository()).also {
+            debugApiServer = DebugApiServer(
+                ConnectionStore(applicationContext),
+                SessionRepository(),
+                applicationContext,
+            ).also {
                 // 信息级（审查建议）：吞 start 失败时留痕，排障不靠端口推断
                 runCatching { it.start() }
                     .onFailure { t -> android.util.Log.w("GrandCouncil", "DebugApiServer start skipped", t) }

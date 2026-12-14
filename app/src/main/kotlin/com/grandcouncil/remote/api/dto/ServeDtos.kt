@@ -39,6 +39,8 @@ data class SessionEntryDto(
     val current: Boolean? = null,
     /** lease 归属："me"（本 serve）/ "other"（桌面版等其他进程）/ ""（空闲） */
     val heldBy: String? = null,
+    /** 会话分组标题（桌面侧会话分组，如"1.常用"/"2.不常用"；空=未分组） */
+    val group: String? = null,
 )
 
 /** GET /projects 响应元素（serve.go projects.go projectEntry）：一个项目的全部会话 */

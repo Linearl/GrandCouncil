@@ -27,6 +27,8 @@ data class RemoteSession(
     val agent: AgentType,
     /** serve 返回的会话文件路径（调试/未来操作备用） */
     val path: String,
+    /** 会话分组标题（桌面侧会话分组，如"1.常用"/"2.不常用"；空=未分组） */
+    val group: String = "",
 )
 
 enum class HeldBy { ME, OTHER, FREE }

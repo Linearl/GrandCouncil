@@ -44,6 +44,7 @@ class ReasonixAdapter(
                 },
                 agent = AgentType.REASONIX,
                 path = dto.path,
+                group = dto.group ?: "",
             )
         }
 

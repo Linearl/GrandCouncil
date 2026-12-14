@@ -16,8 +16,8 @@ android {
         //——官方文档写明旧 targetSdk 的隐式授予只是临时过渡。对照实验旋钮 gcTargetSdk 已随
         // 根因定谳移除（20261214）。
         targetSdk = 37
-        versionCode = 10
-        versionName = "0.1.09"
+        versionCode = 11
+        versionName = "0.1.10"
     }
 
     // 20261213 诊断通道：真机连接超时定谳为「按应用的网络规则放公网、拦局域网段」，且
@@ -68,6 +68,16 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        debug {
+            // 20261214：debug 包复用正式签名——可直接覆盖安装到已装 release 的设备
+            //（debug key 会冲突，必须卸载重装）。FLAG_DEBUGGABLE 自然为真，
+            // DebugApiServer（127.0.0.1:8770）随之启用，用于真机自动化调试。
+            signingConfig = if (System.getenv("SIGNING_STORE_FILE") != null) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

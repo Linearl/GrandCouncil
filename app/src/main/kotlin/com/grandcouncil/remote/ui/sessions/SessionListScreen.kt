@@ -907,7 +907,7 @@ private fun LazyListScope.projectWithSessions(
             )
         }
     } else {
-        val dayGroups = groupByDay(keySessions.map { AggregatedSession(it, profile, projectId = project.id) })
+        val dayGroups = groupBySessionGroupThenDay(keySessions.map { AggregatedSession(it, profile, projectId = project.id) })
         val withHeaders = showDayHeaders(dayGroups)
         dayGroups.forEach { (day, list) ->
             val dk = sectionKeyForDay(profile.id, project.id, day)
@@ -1088,7 +1088,9 @@ private fun SessionGroupedList(
     onDelete: (AggregatedSession) -> Unit,
     onToggleFavorite: (AggregatedSession) -> Unit,
 ) {
-    val grouped = remember(sessions) { groupByDay(sessions) }
+    // 20261214: 优先按桌面会话分组（如"1.常用"/"2.不常用"）分组；未分组的会话回退按日期分组。
+    // 这样 GC 看到的分组与桌面侧会话分组树一致，而非只看日期。
+    val grouped = remember(sessions) { groupBySessionGroupThenDay(sessions) }
     val vPad = if (density == DensityPreset.COMPACT) 2.dp else 4.dp
     val listState = rememberLazyListState()
     // 当前会话自动定位（仅首次进入时）
@@ -1132,6 +1134,28 @@ private fun SessionGroupedList(
 }
 
 /** 按日期分组（今天/昨天/更早）——会话名格式：YYYYMMDD-HHMMSS.xxx-model。项目里的会话也用它分组（见 ProjectSections.kt） */
+/**
+ * 按桌面会话分组（organization.Group.Title）优先分组；未分组的会话回退按日期分组。
+ * 20261214: 与桌面侧会话分组树对齐（用户拍板 C 方案）。
+ * 返回的每组标题：有 group 用 group 名，无 group 用日期标签（今天/昨天/更早）。
+ */
+internal fun groupBySessionGroupThenDay(sessions: List<AggregatedSession>): List<Pair<String, List<AggregatedSession>>> {
+    val filed = mutableListOf<AggregatedSession>()
+    val unfiled = mutableListOf<AggregatedSession>()
+    sessions.forEach { if (it.session.group.isNotBlank()) filed.add(it) else unfiled.add(it) }
+    // 分组名保持 roster 顺序（organization.Group 的录入顺序）
+    val byGroup = linkedMapOf<String, MutableList<AggregatedSession>>()
+    filed.forEach {
+        val g = it.session.group.trim()
+        byGroup.getOrPut(g) { mutableListOf() }.add(it)
+    }
+    val out = mutableListOf<Pair<String, List<AggregatedSession>>>()
+    byGroup.forEach { (label, list) -> out.add(label to list) }
+    // 未分组的回退按日期分组，追加在最后
+    out.addAll(groupByDay(unfiled))
+    return out
+}
+
 internal fun groupByDay(sessions: List<AggregatedSession>): List<Pair<String, List<AggregatedSession>>> {
     val today = LocalDate.now()
     val grouped = linkedMapOf<String, MutableList<AggregatedSession>>()

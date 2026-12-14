@@ -19,6 +19,7 @@ import kotlinx.coroutines.withTimeout
  *   GET  /api/state                      — profiles snapshot
  *   GET  /api/projects?profile=<id|name> — list projects via /manifest
  *   GET  /api/sessions?project=<projectId>&profile=<id|name> — list sessions
+ *   GET  /api/test?profile=<id|name>     — run connection diagnostics, return step results
  *   POST /api/refresh                    — re-pull projects for every profile
  *   POST /api/takeover                   — body {"profile","project","sessionId"}
  *
@@ -28,6 +29,7 @@ import kotlinx.coroutines.withTimeout
 class DebugApiServer(
     private val store: ConnectionStore,
     private val repository: SessionRepository,
+    private val appContext: android.content.Context,
     port: Int = 8770,
 ) : NanoHTTPD("127.0.0.1", port) {
 
@@ -46,6 +48,7 @@ class DebugApiServer(
             uri == "/api/sessions" -> handleSessions(query)
             uri == "/api/refresh" && session.method == Method.POST -> handleRefresh()
             uri == "/api/takeover" && session.method == Method.POST -> handleTakeover(readBody(session))
+            uri == "/api/test" -> handleTest(query)
             else -> error(Response.Status.NOT_FOUND, """{"error":"unknown path","path":${json(uri)}}""")
         }
     }
@@ -137,6 +140,24 @@ class DebugApiServer(
             onSuccess = { ok("""{"ok":true,"session":${json(sessionId)}}""") },
             onFailure = { error(Response.Status.INTERNAL_ERROR, """{"error":${json(it.message ?: "takeover failed")}}""") },
         )
+    }
+
+    /** POST /api/test —— 跑连接诊断（公网两层/路由出口/网络可达/握手），返回逐层结果 */
+    private suspend fun handleTest(query: Map<String, String>): Response {
+        val profile = pick(profiles(), query["profile"])
+            ?: return error(Response.Status.NOT_FOUND, """{"error":"no profile"}""")
+        val tester = com.grandcouncil.remote.connection.ConnectionTester(
+            localNetworkGranted = {
+                com.grandcouncil.remote.connection.LocalNetworkPermission.isGranted(appContext)
+            },
+        )
+        return withTimeout(40_000) {
+            tester.test(profile) { /* 累计结果在下面 */ }
+        }.let { results ->
+            ok(results.joinToString(",", "[", "]") { r ->
+                """{"step":${json(r.step.title)},"success":${r.success},"warn":${r.warn},"blocking":${r.blocking},"message":${json(r.message)}}"""
+            })
+        }
     }
 
     private fun ok(body: String): Response =
