@@ -29,6 +29,9 @@ import java.net.URI
 class ConnectionTester(
     // 复用底层 capabilities() API（任务 7）：与 540 派生入口同一探测通道，行为一致
     private val repository: SessionRepository = SessionRepository(),
+    // Android 17+：局域网目标必查本地网络权限（未授权时连接只会超时）；默认视为已持有
+    //（低版本系统 / targetSdk < 37 由平台隐式授予）
+    private val localNetworkGranted: () -> Boolean = { true },
 ) {
 
     sealed class Step(val title: String) {
@@ -178,6 +181,11 @@ class ConnectionTester(
         }
     }
 
+    /** 该连接目标是否受本地网络权限管控（Android 17+ 且目标是局域网地址） */
+    private fun requiresLocalNetworkPermission(profile: ConnectionProfile): Boolean =
+        LocalNetworkPermission.isEnforcedOnThisDevice() &&
+            LocalNetworkPermission.isLocalTarget(profile.normalizedBaseUrl())
+
     private fun testTcp(profile: ConnectionProfile): TestResult {
         val url = profile.normalizedBaseUrl()
         val parsed = try {
@@ -188,6 +196,16 @@ class ConnectionTester(
         val host = parsed.host ?: return TestResult(Step.Network, false, "地址缺少主机名（示例：http://192.168.1.100:18789）")
         val port = if (parsed.port > 0) parsed.port else if (parsed.scheme == "https") 443 else 80
         val timeoutMs = interactiveTimeoutMs.coerceIn(1000L, 30_000L).toInt()
+
+        // Android 17+：局域网目标缺 ACCESS_LOCAL_NETWORK 时平台静默丢包、连接只会超时——
+        // 直接给可行动的指引，省掉 12s 等待（编辑器里点「测试」会先走授权弹窗，见 ConnectionScreen）
+        if (requiresLocalNetworkPermission(profile) && !localNetworkGranted()) {
+            return TestResult(
+                Step.Network, false,
+                "缺少「附近设备」权限——Android 17 起应用访问局域网设备需要授权。" +
+                    "请到 系统设置 → 应用 → GrandCouncil → 权限 → 附近设备 设为允许后重试",
+            )
+        }
 
         return try {
             Socket().use { socket ->

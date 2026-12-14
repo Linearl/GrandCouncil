@@ -11,13 +11,13 @@ android {
     defaultConfig {
         applicationId = "com.grandcouncil.remote"
         minSdk = 26
-        // 实验旋钮（20261214 LAN 悬案对照实验，owner=GC 线）：`-PgcTargetSdk=34` 整体降低
-        // targetSdk，判别「高 targetSdk 触发平台本地网络访问管控」假说（ACCESS_LOCAL_NETWORK
-        // 在 API 37 SDK 已有该权限常量，本包从未声明）；不传时与正式口径一致（37）。
-        // 终局二选一：假说确认→转正为正式修法后删旋钮；证伪→直接删旋钮。
-        targetSdk = providers.gradleProperty("gcTargetSdk").orNull?.toIntOrNull() ?: 37
-        versionCode = 9
-        versionName = "0.1.08"
+        // targetSdk 37 = Android 17：平台自此强制本地网络访问权限（ACCESS_LOCAL_NETWORK），
+        // 已在 Manifest 声明并运行时申请（LocalNetworkPermission.kt）。不靠降 targetSdk 绕过
+        //——官方文档写明旧 targetSdk 的隐式授予只是临时过渡。对照实验旋钮 gcTargetSdk 已随
+        // 根因定谳移除（20261214）。
+        targetSdk = 37
+        versionCode = 10
+        versionName = "0.1.09"
     }
 
     // 20261213 诊断通道：真机连接超时定谳为「按应用的网络规则放公网、拦局域网段」，且

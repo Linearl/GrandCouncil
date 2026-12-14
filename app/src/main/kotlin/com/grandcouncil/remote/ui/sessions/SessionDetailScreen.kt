@@ -132,8 +132,9 @@ import com.grandcouncil.remote.model.ToolCall
 import com.grandcouncil.remote.model.ToolCallStatus
 import com.grandcouncil.remote.ui.components.MessageContent
 import com.grandcouncil.remote.ui.components.ProcessCard
-import com.grandcouncil.remote.ui.components.ProcessStep
+import com.grandcouncil.remote.ui.components.ProcessStepRow
 import com.grandcouncil.remote.ui.components.ReasoningProcessStep
+import com.grandcouncil.remote.ui.components.TextProcessStep
 import com.grandcouncil.remote.ui.components.ToolProcessStep
 import com.grandcouncil.remote.ui.components.MessageTts
 import com.grandcouncil.remote.ui.export.SessionExporter
@@ -1313,13 +1314,8 @@ private fun MessageItem(
                                     )
                                 },
                                 stepContent = { step ->
-                                    Text(
-                                        "🔧 ${step.label}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.tertiary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    // 可展开的工具行（与过程段同一套步骤行）
+                                    if (step is ToolProcessStep) ToolStepRow(step)
                                 },
                             )
                         }
@@ -1368,6 +1364,7 @@ private fun StreamingItem(streaming: StreamingMessage, density: DensityPreset = 
                     when (step) {
                         is ReasoningProcessStep -> ReasoningStepRow(step)
                         is ToolProcessStep -> ToolStepRow(step, density)
+                        is TextProcessStep -> TextStepRow(step)
                     }
                 },
             )
@@ -1435,43 +1432,65 @@ private fun ThinkingDots() {
     }
 }
 
-/** 过程单步：推理行（标题 + 点击展开/收起，限高内滚） */
+/** 过程单步：推理行（点击展开/收起，展开看推理全文，限高内滚） */
 @Composable
 private fun ReasoningStepRow(step: ReasoningProcessStep) {
     var expanded by remember { mutableStateOf(false) }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable { expanded = !expanded }
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            "💡 推理过程",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            if (expanded) "▴" else "▾",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
-        )
-    }
-    if (expanded) {
-        Text(
-            step.text,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .heightIn(max = 240.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(top = 2.dp, bottom = 4.dp),
-        )
-    }
+    ProcessStepRow(
+        icon = { Text("💡", style = MaterialTheme.typography.labelSmall) },
+        label = {
+            Text(
+                "推理过程",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        },
+        expanded = expanded,
+        onToggle = { expanded = !expanded },
+        content = {
+            Text(
+                step.text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .heightIn(max = 240.dp)
+                    .verticalScroll(rememberScrollState()),
+            )
+        },
+    )
 }
 
-/** 过程单步：工具行（状态点 + 名称 + 时长 + ▾ 详情；展开限高内滚） */
+/** 过程单步：阶段说明行（工具调用之间 agent 边做边说的文字；展开看全文） */
+@Composable
+private fun TextStepRow(step: TextProcessStep) {
+    var expanded by remember { mutableStateOf(false) }
+    ProcessStepRow(
+        icon = { Text("💬", style = MaterialTheme.typography.labelSmall) },
+        label = {
+            Text(
+                step.text.trim().lineSequence().firstOrNull().orEmpty().ifBlank { "阶段说明" },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        expanded = expanded,
+        onToggle = { expanded = !expanded },
+        content = {
+            MessageContent(
+                content = step.text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState()),
+            )
+        },
+    )
+}
+
+/** 过程单步：工具行（状态图标 + 名称 + 时长 + 展开箭头；展开后参数与输出给全文，限高内滚） */
 @Composable
 private fun ToolStepRow(step: ToolProcessStep, density: DensityPreset = DensityPreset.COMFORTABLE) {
     var expanded by remember { mutableStateOf(false) }
@@ -1481,32 +1500,9 @@ private fun ToolStepRow(step: ToolProcessStep, density: DensityPreset = DensityP
         step.isRunning -> ReasonixColors.warn
         else -> ReasonixColors.success
     }
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable { expanded = !expanded }
-                .padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (step.isRunning) {
-                CircularProgressIndicator(
-                    modifier = Modifier.padding(end = 6.dp),
-                    strokeWidth = 2.dp,
-                    color = statusColor,
-                )
-            } else {
-                Text("✓", color = statusColor, modifier = Modifier.padding(end = 6.dp))
-            }
-            Text(
-                step.label,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (step.isError) ReasonixColors.err else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (step.durationMs > 0 && !compact) {
+    val duration: (@Composable () -> Unit)? =
+        if (step.durationMs > 0 && !compact) {
+            {
                 Text(
                     "${step.durationMs / 1000.0}s",
                     style = MaterialTheme.typography.labelSmall,
@@ -1514,19 +1510,44 @@ private fun ToolStepRow(step: ToolProcessStep, density: DensityPreset = DensityP
                     modifier = Modifier.padding(end = 4.dp),
                 )
             }
-            Text(
-                if (expanded) "▴ 收起" else "▾ 详情",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (step.isError) ReasonixColors.err else MaterialTheme.colorScheme.primary,
-            )
+        } else {
+            null
         }
-        if (expanded) {
-            // 展开限高 200dp + 内部滚动，避免长输出撑屏
+    ProcessStepRow(
+        icon = {
+            if (step.isRunning) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = statusColor,
+                )
+            } else {
+                Text(
+                    if (step.isError) "✗" else "✓",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = statusColor,
+                )
+            }
+        },
+        label = {
+            Text(
+                "🔧 ${step.label}",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (step.isError) ReasonixColors.err else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        extra = duration,
+        expanded = expanded,
+        onToggle = { expanded = !expanded },
+        content = {
+            // 展开区限高 240dp + 内部滚动。参数与输出给全文——此前截成 4 行 / 500 字，
+            // 展开后仍看不全（20261214 实测反馈「无法进一步展开」）
             Column(
                 Modifier
-                    .heightIn(max = 200.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(bottom = 4.dp),
+                    .heightIn(max = 240.dp)
+                    .verticalScroll(rememberScrollState()),
             ) {
                 if (step.args.isNotBlank()) {
                     Text(
@@ -1534,19 +1555,15 @@ private fun ToolStepRow(step: ToolProcessStep, density: DensityPreset = DensityP
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (step.output.isNotEmpty()) {
-                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    if (step.args.isNotBlank()) HorizontalDivider(Modifier.padding(vertical = 4.dp))
                     Text(
-                        step.output.take(500),
+                        step.output,
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 8,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (step.isError) {
@@ -1558,8 +1575,8 @@ private fun ToolStepRow(step: ToolProcessStep, density: DensityPreset = DensityP
                     )
                 }
             }
-        }
-    }
+        },
+    )
 }
 
 /** 工具卡片（紧凑版：labelSmall 工具名 + 图标折叠 + 限高内滚；状态色：运行=琥珀/完成=绿/错误=红） */
@@ -1768,117 +1785,7 @@ class SessionDetailViewModelFactory(
         ) as T
 }
 
-// ========== 历史消息按 turn 聚合（多工具过程折叠） ==========
-
-/** 渲染分组：单条消息 or 一个工具过程段（多步工具调用 + 最终文本） */
-private sealed interface MessageGroup {
-    data class Single(val message: RemoteMessage) : MessageGroup
-
-    data class Process(
-        val steps: List<ProcessStep>,
-        val finalText: String,
-        val key: String,
-    ) : MessageGroup
-}
-
-/**
- * 把历史消息按"工具过程段"聚合：
- * - assistant(含 toolCalls) + 后续 tool 结果 + assistant(最终文本) → Process 组
- * - 其余（user / 独立 assistant / notice）→ Single
- * serve 历史中同一轮的多工具调用是逐条 assistant 消息（每条 1 个 toolCall），
- * 必须跨消息聚合才能让 ProcessCard 把多步骤折叠成摘要。
- */
-private fun groupMessages(messages: List<RemoteMessage>): List<MessageGroup> {
-    val result = mutableListOf<MessageGroup>()
-    var i = 0
-    while (i < messages.size) {
-        val m = messages[i]
-        if (m.role == Role.ASSISTANT && m.toolCalls.isNotEmpty()) {
-            val stepCalls = mutableListOf<ToolCall>()
-            val reasoningTexts = mutableListOf<String>()
-            val outputs = mutableMapOf<String, String>()
-            var finalText = ""
-            var j = i
-            var sawTool = false
-            while (j < messages.size) {
-                val cur = messages[j]
-                when {
-                    cur.role == Role.ASSISTANT && cur.toolCalls.isNotEmpty() -> {
-                        stepCalls += cur.toolCalls
-                        if (!cur.reasoning.isNullOrBlank()) reasoningTexts += cur.reasoning
-                        if (cur.content.isNotBlank()) finalText = cur.content
-                        j++
-                    }
-                    cur.role == Role.TOOL -> {
-                        sawTool = true
-                        outputs[cur.id] = cur.content
-                        j++
-                    }
-                    cur.role == Role.ASSISTANT && cur.toolCalls.isEmpty() -> {
-                        // 阶段性文本（agent 边做边输出）不结束段——后面可能继续工具调用
-                        if (cur.content.isNotBlank()) finalText = cur.content
-                        j++
-                    }
-                    else -> break
-                }
-            }
-            if (sawTool) {
-                val steps: List<ProcessStep> = buildList {
-                    reasoningTexts.forEach { add(ReasoningProcessStep(it)) }
-                    stepCalls.forEach { tc ->
-                        add(
-                            ToolProcessStep(
-                                id = tc.id,
-                                name = tc.name,
-                                args = tc.arguments,
-                                output = outputs[tc.id] ?: "",
-                                error = "",
-                                durationMs = 0,
-                                status = ToolCallStatus.DONE,
-                            ),
-                        )
-                    }
-                }
-                result += MessageGroup.Process(
-                    steps = steps,
-                    finalText = finalText,
-                    key = "proc-" + steps.joinToString("-") { it.label },
-                )
-                i = j
-            } else {
-                // 无 tool 结果消息（异常数据）→ 按单条渲染
-                result += MessageGroup.Single(m)
-                i++
-            }
-        } else {
-            if (m.role == Role.TOOL) {
-                // 孤立 TOOL（前面无 assistant 工具段，如 serve 返回截断段尾）→
-                // 单步 Process 组，保持"工具调用整体折叠"语义（不平铺）
-                result += MessageGroup.Process(
-                    steps = listOf(
-                        ToolProcessStep(
-                            id = m.id,
-                            name = "工具调用",
-                            args = "",
-                            output = m.content,
-                            error = "",
-                            durationMs = 0,
-                            status = ToolCallStatus.DONE,
-                        ),
-                    ),
-                    finalText = "",
-                    key = "proc-single-${m.id}",
-                )
-            } else {
-                result += MessageGroup.Single(m)
-            }
-            i++
-        }
-    }
-    return result
-}
-
-/** 历史过程段渲染：ProcessCard（默认折叠全部步骤 + 控制条）+ 最终文本气泡 */
+/** 历史过程段渲染：ProcessCard（默认折叠全部步骤；步骤按时间顺序、可逐个展开）+ 最终文本气泡 */
 @Composable
 private fun ProcessHistoryCard(group: MessageGroup.Process) {
     Column(
@@ -1888,23 +1795,12 @@ private fun ProcessHistoryCard(group: MessageGroup.Process) {
         ProcessCard(
             steps = group.steps,
             stepContent = { step ->
+                // 与流式态同一套步骤行（推理全文 / 阶段说明 / 工具参数与输出均可展开）；
+                // 此前这里只渲染一行静态文字，步骤点不开（20261214 实测反馈）
                 when (step) {
-                    is ReasoningProcessStep -> Text(
-                        "💡 推理过程",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(vertical = 2.dp),
-                    )
-                    is ToolProcessStep -> Text(
-                        "🔧 ${step.label}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.tertiary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(vertical = 2.dp),
-                    )
+                    is ReasoningProcessStep -> ReasoningStepRow(step)
+                    is ToolProcessStep -> ToolStepRow(step)
+                    is TextProcessStep -> TextStepRow(step)
                 }
             },
         )
@@ -1912,7 +1808,8 @@ private fun ProcessHistoryCard(group: MessageGroup.Process) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 shape = MaterialTheme.shapes.large,
-                modifier = Modifier.widthIn(max = 340.dp),
+                // 完成总结全宽（对齐桌面规格；此前 widthIn(max = 340.dp) 在平板横屏成窄条）
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 MessageContent(
                     content = group.finalText,

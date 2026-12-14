@@ -59,6 +59,7 @@ import com.grandcouncil.remote.connection.ConnectionGuide
 import com.grandcouncil.remote.connection.ConnectionProfile
 import com.grandcouncil.remote.connection.ConnectionStore
 import com.grandcouncil.remote.connection.ConnectionTester
+import com.grandcouncil.remote.connection.LocalNetworkPermission
 import com.grandcouncil.remote.connection.RecentLinksStore
 import com.grandcouncil.remote.scan.ScannerActivity
 import com.grandcouncil.remote.scan.isValidPairUrl
@@ -269,6 +270,8 @@ private fun ProfileEditorDialog(
     var agentType by remember { mutableStateOf(initial?.agentType ?: com.grandcouncil.remote.model.AgentType.REASONIX) }
     var connectionType by remember { mutableStateOf<com.grandcouncil.remote.connection.ConnectionType?>(initial?.type) }
     var projectId by remember { mutableStateOf(initial?.projectId ?: "") }
+    // Android 17+ 本地网络权限：目标是局域网地址且未授权时，点「测试」先拉系统授权弹窗
+    val requestLocalNetwork = rememberLocalNetworkPermissionRequest()
     // tl1539 简化：认证固定 TOKEN（不再提供无 token/密码方式），authMode 选择器与密码框移除
     // GC-20：扫码配对 launcher（扫到 http(s) 地址回填；tl1539②：query 拆两字段——
     // Base URL 只收干净地址，token 拆进 token 字段并切 TOKEN 模式）
@@ -570,20 +573,21 @@ private fun ProfileEditorDialog(
                 TextButton(
                     enabled = draftReady,
                     onClick = {
-                        onTest(
-                            ConnectionProfile(
-                                id = initial?.id ?: ConnectionProfile.newId(),
-                                name = name.ifBlank { baseUrl },
-                                agentType = agentType,
-                                type = connectionType,
-                                baseUrl = baseUrl,
-                                authMode = com.grandcouncil.remote.connection.AuthMode.TOKEN,
-                                projectId = projectId.trim().ifBlank { null },
-                                token = token.trim(),
-                                password = "",
-                                timeoutMs = timeout.toLongOrNull() ?: 10_000L,
-                            )
+                        val draft = ConnectionProfile(
+                            id = initial?.id ?: ConnectionProfile.newId(),
+                            name = name.ifBlank { baseUrl },
+                            agentType = agentType,
+                            type = connectionType,
+                            baseUrl = baseUrl,
+                            authMode = com.grandcouncil.remote.connection.AuthMode.TOKEN,
+                            projectId = projectId.trim().ifBlank { null },
+                            token = token.trim(),
+                            password = "",
+                            timeoutMs = timeout.toLongOrNull() ?: 10_000L,
                         )
+                        // Android 17+：局域网目标未授权时先走系统授权弹窗，结果回来再测
+                        val launched = requestLocalNetwork(draft.baseUrl) { onTest(draft) }
+                        if (!launched) onTest(draft)
                     },
                 ) { Text(if (saving) "测试中…" else "测试") }
                 TextButton(
@@ -659,11 +663,48 @@ private fun DropdownField(
     }
 }
 
+/**
+ * Android 17 起，应用访问局域网地址需要运行时权限 ACCESS_LOCAL_NETWORK（「附近设备」权限组）；
+ * 未授权时连接表现为超时而不是报错（见 LocalNetworkPermission.kt）。
+ * 返回 ensure(baseUrl, then)：需要授权时拉起系统弹窗、结果回来后调用 then 并返回 true；
+ * 不需要或已授权时返回 false，由调用方直接继续。
+ */
+@Composable
+private fun rememberLocalNetworkPermissionRequest(): (String, () -> Unit) -> Boolean {
+    val context = LocalContext.current
+    var afterResult by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        // 授权与否都继续测试：未授权时测试会给出精确指引（去系统设置开启「附近设备」）
+        afterResult?.invoke()
+        afterResult = null
+    }
+    return remember(launcher) {
+        { baseUrl, then ->
+            if (!LocalNetworkPermission.requiredFor(context, baseUrl)) {
+                false
+            } else {
+                android.widget.Toast.makeText(
+                    context,
+                    "Android 17 起访问局域网设备需要「附近设备」权限，请在弹窗中允许",
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
+                afterResult = then
+                launcher.launch(LocalNetworkPermission.PERMISSION)
+                true
+            }
+        }
+    }
+}
+
 /** ViewModel 工厂 */
 class ConnectionViewModelFactory(private val appContext: android.content.Context) :
     androidx.lifecycle.ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
-        return ConnectionViewModel(ConnectionStore(appContext), ConnectionTester()) as T
+        return ConnectionViewModel(
+            ConnectionStore(appContext),
+            // Android 17+：局域网目标缺 ACCESS_LOCAL_NETWORK 时连接只会超时，测试层据此给精确指引
+            ConnectionTester(localNetworkGranted = { LocalNetworkPermission.isGranted(appContext) }),
+        ) as T
     }
 }

@@ -4,6 +4,9 @@
     <!-- 远端 Reasonix serve 访问（局域网/穿透隧道均为 HTTP/HTTPS） -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Android 17（API 37）起平台强制：应用访问局域网地址（TCP/UDP，含 OkHttp）需运行时授权，
+         否则公网正常而局域网连接表现为超时。归「附近设备」权限组；申请流程见 LocalNetworkPermission.kt -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- A3 分类通知（Android 13+ 运行时授权） -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- T8 语音听写 -->
