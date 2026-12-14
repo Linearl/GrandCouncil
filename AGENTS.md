@@ -60,6 +60,15 @@
 - 编译验证：`./gradlew :app:assembleDebug`（需 JDK 17+ 与 Android SDK 环境变量）
 - 模拟器联调：`bash scripts/dev-emulator.sh`（起 serve → 起模拟器 → 连通性验证 → 截图）；UI 自动化 `python scripts/ui-auto.py`
 - 多 serve 管理：`bash scripts/serve-manager.sh list|start|stop <项目名>`（一个 serve = 一个项目，端口从 8788 起分配）
+- **targetSdk 抬升或接入新 Android 版本前，逐条过官方 behavior changes**；权限类变更对照
+  `javap -constants "$ANDROID_HOME/platforms/android-<N>/android.jar" 'android.Manifest$permission'`
+  的新常量核对 Manifest 并补运行时申请。判例（20261214）：Android 17 / API 37 强制运行时权限
+  `ACCESS_LOCAL_NETWORK`，本仓自建仓起 targetSdk=37 却未申请 → 所有版本在 Android 17 设备上
+  局域网直连超时（公网正常）。申请入口见 `connection/LocalNetworkPermission.kt`。
+- **模拟器绿 ≠ 真机绿**：模拟器镜像 API 版本与用户设备不同时，先列版本差再查该版本 behavior
+  changes——上述判例里模拟器 android-36.1 不强制该权限，把问题掩盖了一天。
+- **疑难排查纪律**：同一问题的假说被证伪 2 次以上，或现象涉及平台行为，转查官方文档/联网检索
+  并用本机手段钉事实，不再纯推理堆假说。
 
 ### Common Patterns
 
