@@ -178,7 +178,10 @@ class SessionDetailViewModel(
             repository.loadHistory(profile, session).fold(
                 onSuccess = { messages ->
                     // 历史消息无稳定 id（content.hashCode 会重复）——index 化保证 LazyColumn key 唯一
-                    val unique = messages.reversed().mapIndexed { i, m ->
+                    // 20261214 渲染倒序修复：rx /history 实测为时间正序（首条=系统提示，
+                    // 1040 条会话取证），此前 .reversed() 把正序翻成倒序（最新消息渲染在最上）——
+                    // 保序渲染，老在上新在下；后续 streaming 事件本就 append 到末尾，形态一致
+                    val unique = messages.mapIndexed { i, m ->
                         m.copy(id = "h-$i-${m.id}")
                     }
                     _uiState.value = _uiState.value.copy(
