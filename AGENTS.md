@@ -58,6 +58,8 @@
 ### Testing Requirements
 
 - 编译验证：`./gradlew :app:assembleDebug`（需 JDK 17+ 与 Android SDK 环境变量）
+- **真机调试（USB / 无线 adb）按 `docs/GC真机调试手册-adb有线与无线-20261214.md` 执行**——配对、连接、
+  装包、抓日志、截屏、权限核对的分步清单；连上后先读系统版本与权限状态再动手
 - 模拟器联调：`bash scripts/dev-emulator.sh`（起 serve → 起模拟器 → 连通性验证 → 截图）；UI 自动化 `python scripts/ui-auto.py`
 - 多 serve 管理：`bash scripts/serve-manager.sh list|start|stop <项目名>`（一个 serve = 一个项目，端口从 8788 起分配）
 - **targetSdk 抬升或接入新 Android 版本前，逐条过官方 behavior changes**；权限类变更对照
