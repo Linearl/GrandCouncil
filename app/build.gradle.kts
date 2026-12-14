@@ -11,7 +11,11 @@ android {
     defaultConfig {
         applicationId = "com.grandcouncil.remote"
         minSdk = 26
-        targetSdk = 37
+        // 实验旋钮（20261214 LAN 悬案对照实验，owner=GC 线）：`-PgcTargetSdk=34` 整体降低
+        // targetSdk，判别「高 targetSdk 触发平台本地网络访问管控」假说（ACCESS_LOCAL_NETWORK
+        // 在 API 37 SDK 已有该权限常量，本包从未声明）；不传时与正式口径一致（37）。
+        // 终局二选一：假说确认→转正为正式修法后删旋钮；证伪→直接删旋钮。
+        targetSdk = providers.gradleProperty("gcTargetSdk").orNull?.toIntOrNull() ?: 37
         versionCode = 9
         versionName = "0.1.08"
     }
