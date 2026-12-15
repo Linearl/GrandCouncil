@@ -41,6 +41,10 @@ data class SessionEntryDto(
     val heldBy: String? = null,
     /** 会话分组标题（桌面侧会话分组，如"1.常用"/"2.不常用"；空=未分组） */
     val group: String? = null,
+    /** 桌面侧会话标签（topic registry Record.Title；空=无 registry 条目） */
+    val desktopLabel: String? = null,
+    /** 桌面标签来源："manual"（用户手动改名）/"auto"（自动生成）；显示时 manual 优先 */
+    val desktopLabelSource: String? = null,
 )
 
 /** GET /projects 响应元素（serve.go projects.go projectEntry）：一个项目的全部会话 */

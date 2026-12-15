@@ -99,7 +99,7 @@ class DebugApiServer(
         }.fold(
             onSuccess = { sessions ->
                 ok(sessions.joinToString(",", "[", "]") { s ->
-                    """{"id":${json(s.id)},"title":${json(s.title)},"turns":${s.turns},"current":${s.isCurrent},"heldBy":${opt(s.heldBy?.name)},"path":${json(s.path)},"group":${opt(s.group)}}"""
+                    """{"id":${json(s.id)},"title":${json(s.title)},"turns":${s.turns},"current":${s.isCurrent},"heldBy":${opt(s.heldBy?.name)},"path":${json(s.path)},"group":${opt(s.group)},"desktopLabel":${opt(s.desktopLabel)},"desktopLabelSource":${opt(s.desktopLabelSource)}}"""
                 })
             },
             onFailure = { error(Response.Status.INTERNAL_ERROR, """{"error":${json(it.message ?: "listSessions failed")}}""") },

@@ -29,6 +29,10 @@ data class RemoteSession(
     val path: String,
     /** 会话分组标题（桌面侧会话分组，如"1.常用"/"2.不常用"；空=未分组） */
     val group: String = "",
+    /** 桌面侧会话标签（优先 manual，auto 兜底；空=无 registry 条目，回退 title） */
+    val desktopLabel: String = "",
+    /** 桌面标签来源："manual"/"auto"；显示时 manual 优先 */
+    val desktopLabelSource: String = "",
 )
 
 enum class HeldBy { ME, OTHER, FREE }

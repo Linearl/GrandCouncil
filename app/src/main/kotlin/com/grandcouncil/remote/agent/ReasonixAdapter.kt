@@ -67,6 +67,10 @@ class ReasonixAdapter(
                 agent = AgentType.REASONIX,
                 path = dto.path,
                 group = dto.group ?: "",
+                // tl2217: desktopLabel 优先 manual（用户手动改名），auto 兜底；
+                // 无 registry 条目时留空，UI 回退 title（与桌面 tab 显示一致）
+                desktopLabel = dto.desktopLabel ?: "",
+                desktopLabelSource = dto.desktopLabelSource ?: "",
             )
         }
 
