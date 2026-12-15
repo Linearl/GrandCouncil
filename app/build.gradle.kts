@@ -16,8 +16,8 @@ android {
         //——官方文档写明旧 targetSdk 的隐式授予只是临时过渡。对照实验旋钮 gcTargetSdk 已随
         // 根因定谳移除（20261214）。
         targetSdk = 37
-        versionCode = 11
-        versionName = "0.1.10"
+        versionCode = 12
+        versionName = "0.1.11"
     }
 
     // 20261213 诊断通道：真机连接超时定谳为「按应用的网络规则放公网、拦局域网段」，且
