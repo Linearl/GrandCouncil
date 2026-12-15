@@ -109,24 +109,36 @@ data class ConnectionProfile(
             return host.count { it == '.' } >= 2
         }
 
-        /** 按身份键去重（任务 542）：同一 serve 只保留最早创建的一条。 */
+        /**
+         * 按身份键去重（任务 542）：同一 serve 只保留最早创建的一条。
+         * tl2254：同 id 双条目（编辑改 URL 保存产生的脏数据）一并按 id 去重保留首个——
+         * 两条同 id 进 LazyColumn 会撞 key 崩溃（Key "…" was already used）。
+         */
         fun dedupeByIdentity(profiles: List<ConnectionProfile>): List<ConnectionProfile> {
-            val seen = mutableSetOf<String>()
-            return profiles.filter { seen.add(it.identityKey()) }
+            val seenId = mutableSetOf<String>()
+            val seenKey = mutableSetOf<String>()
+            return profiles.filter { seenId.add(it.id) && seenKey.add(it.identityKey()) }
         }
 
-        /** 合并保存（任务 542）：身份键相同的条目被更新（保留原 id），否则追加。 */
+        /**
+         * 合并保存（任务 542）：身份键相同的条目被更新（保留原 id），否则追加。
+         * tl2254：编辑改 URL 时新旧身份键不同，原逻辑走追加分支产出同 id 双条目 →
+         * LazyColumn key 冲突崩溃。修法：身份键匹配不到再按 id 兜底（改 URL 的仍是
+         * 同一条目，替换不追加）；替换后过滤其余同 id 残留（清历史脏数据）。
+         */
         fun mergeByIdentity(
             current: List<ConnectionProfile>,
             profile: ConnectionProfile,
         ): List<ConnectionProfile> {
             val key = profile.identityKey()
             val existing = current.firstOrNull { it.identityKey() == key }
-            return if (existing != null) {
-                current.map { if (it.id == existing.id) profile.copy(id = existing.id) else it }
-            } else {
-                current + profile
-            }
+                ?: current.firstOrNull { it.id == profile.id }
+            if (existing == null) return current + profile
+            val merged = profile.copy(id = existing.id)
+            val seenId = mutableSetOf<String>()
+            return current
+                .map { if (it.id == existing.id) merged else it }
+                .filter { seenId.add(it.id) }
         }
     }
 }

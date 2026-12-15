@@ -132,7 +132,7 @@ private fun ConnectionContent(
             }
         } else {
             LazyColumn(contentModifier.fillMaxSize().padding(p)) {
-                items(state.profiles, key = { it.id }) { profile ->
+                items(state.profiles, key = { "${it.id}-${it.identityKey()}" }) { profile ->
                     ProfileItem(
                         profile = profile,
                         testing = profile.id in state.testingIds,

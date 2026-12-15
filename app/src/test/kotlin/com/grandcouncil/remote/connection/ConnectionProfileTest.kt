@@ -153,4 +153,37 @@ class ConnectionProfileTest {
         assertEquals(2, merged.size)
         assertEquals(added.id, merged[1].id)
     }
+
+    // ---- tl2254：同 id 双条目（编辑改 URL 保存的脏数据）→ LazyColumn key 冲突崩溃
+    // 破坏即红对偶：以下用例在旧 mergeByIdentity（身份键匹配不到即追加）下必红。
+
+    @Test
+    fun `改URL保存不产生同id双条目`() {
+        val original = profile("http://192.168.218.161:18789")
+        val edited = original.copy(baseUrl = "http://192.168.31.110:18789")
+        val merged = ConnectionProfile.mergeByIdentity(listOf(original), edited)
+        assertEquals(1, merged.size)
+        assertEquals(original.id, merged[0].id)
+        assertEquals("http://192.168.31.110:18789", merged[0].baseUrl)
+    }
+
+    @Test
+    fun `同id脏数据经merge收敛为一条`() {
+        val stale = profile("http://192.168.218.161:18789")
+        val dup = stale.copy(baseUrl = "http://192.168.31.110:18789") // 同 id 不同 URL 的历史脏数据
+        val merged = ConnectionProfile.mergeByIdentity(listOf(stale, dup), dup)
+        assertEquals(1, merged.size)
+        assertEquals(1, merged.map { it.id }.distinct().size)
+    }
+
+    @Test
+    fun `同id脏数据经dedupe后id唯一`() {
+        val stale = profile("http://a:1")
+        val dup = stale.copy(baseUrl = "http://b:2")
+        val other = profile("http://c:3")
+        val deduped = ConnectionProfile.dedupeByIdentity(listOf(stale, dup, other))
+        assertEquals(2, deduped.size)
+        // id 全局唯一（无重复 id），合法条目 other 不受脏数据牵连
+        assertEquals(deduped.size, deduped.map { it.id }.distinct().size)
+    }
 }

@@ -436,7 +436,7 @@ private fun NewSessionDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.padding(top = 4.dp),
                     ) {
-                        items(state.profiles, key = { it.id }) { p ->
+                        items(state.profiles, key = { "${it.id}-${it.identityKey()}" }) { p ->
                             FilterChip(
                                 selected = p.id == profileId,
                                 onClick = { profileId = p.id },
