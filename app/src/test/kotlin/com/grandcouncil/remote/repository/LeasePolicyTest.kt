@@ -12,23 +12,23 @@ import org.junit.Test
 class LeasePolicyTest {
 
     @Test
-    fun `默认心跳间隔为15秒且对serve90秒TTL安全`() {
-        assertEquals(15_000L, LeasePolicy.HEARTBEAT_INTERVAL_MS)
+    fun `默认心跳间隔为30秒且对serve90秒TTL安全`() {
+        assertEquals(30_000L, LeasePolicy.HEARTBEAT_INTERVAL_MS) // 拍板 A（dbe3abe 20261214）
         assertEquals(90_000L, LeasePolicy.SERVE_LEASE_TTL_MS)
         assertTrue(LeasePolicy.isIntervalSafe())
     }
 
     @Test
     fun `心跳间隔超过TTL三分之一判为不安全（连续丢拍会误释放）`() {
-        assertFalse(LeasePolicy.isIntervalSafe(intervalMs = 30_000L)) // 90s/30s：丢 2 拍即触发释放
+        assertFalse(LeasePolicy.isIntervalSafe(intervalMs = 40_000L)) // 超过 90s/3=30s
         assertFalse(LeasePolicy.isIntervalSafe(intervalMs = 90_000L))
         assertFalse(LeasePolicy.isIntervalSafe(intervalMs = 0L))
         assertFalse(LeasePolicy.isIntervalSafe(intervalMs = -1L))
     }
 
     @Test
-    fun `TTL内最多容忍6拍丢失`() {
-        assertEquals(6, LeasePolicy.maxMissedBeats())
+    fun `TTL内最多容忍3拍丢失`() {
+        assertEquals(3, LeasePolicy.maxMissedBeats())
         assertEquals(3, LeasePolicy.maxMissedBeats(intervalMs = 30_000L))
         assertEquals(0, LeasePolicy.maxMissedBeats(intervalMs = 0L))
     }

@@ -70,14 +70,15 @@ object LeasePolicy {
     ): Boolean = timeoutMs >= windowMs + 5_000L
 
     /**
-     * 不变式：心跳间隔必须严格小于 TTL 的 1/3——
-     * 连续丢 2 拍（网络抖动/Doze 短暂延迟）不会误触发 serve 端 90s 释放。
+     * 不变式：心跳间隔必须 ≤ TTL 的 1/3——
+     * 拍板 A（20261214，tl2227 优化点 3）：90s TTL 容 3 次丢失，30s 绰绰有余。
+     * 超过 1/3（如 40s）则连续丢拍会在 TTL 内误触发 serve 端释放。
      * 违反即返回 false（单测锁定，防止后续调参调坏接管链）。
      */
     fun isIntervalSafe(intervalMs: Long = HEARTBEAT_INTERVAL_MS, ttlMs: Long = SERVE_LEASE_TTL_MS): Boolean =
-        intervalMs in 1..(ttlMs / 3 - 1)
+        intervalMs in 1..(ttlMs / 3)
 
-    /** TTL 内最多容忍的丢拍数（推导值：90s / 15s = 6 拍，实际抖动余量 2 拍） */
+    /** TTL 内最多容忍的丢拍数（推导值：90s / 30s = 3 拍，拍板 A） */
     fun maxMissedBeats(intervalMs: Long = HEARTBEAT_INTERVAL_MS, ttlMs: Long = SERVE_LEASE_TTL_MS): Int =
         if (intervalMs <= 0) 0 else (ttlMs / intervalMs).toInt()
 
