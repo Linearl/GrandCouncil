@@ -266,7 +266,7 @@ private fun ProfileEditorDialog(
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var baseUrl by remember { mutableStateOf(initial?.baseUrl ?: "") }
     var token by remember { mutableStateOf(initial?.token ?: "") }
-    var timeout by remember { mutableStateOf((initial?.timeoutMs ?: 10_000L).toString()) }
+    var timeout by remember { mutableStateOf((initial?.timeoutMs ?: 20_000L).toString()) }
     var agentType by remember { mutableStateOf(initial?.agentType ?: com.grandcouncil.remote.model.AgentType.REASONIX) }
     var connectionType by remember { mutableStateOf<com.grandcouncil.remote.connection.ConnectionType?>(initial?.type) }
     var projectId by remember { mutableStateOf(initial?.projectId ?: "") }
@@ -583,7 +583,7 @@ private fun ProfileEditorDialog(
                             projectId = projectId.trim().ifBlank { null },
                             token = token.trim(),
                             password = "",
-                            timeoutMs = timeout.toLongOrNull() ?: 10_000L,
+                            timeoutMs = timeout.toLongOrNull() ?: 20_000L,
                         )
                         // Android 17+：局域网目标未授权时先走系统授权弹窗，结果回来再测
                         val launched = requestLocalNetwork(draft.baseUrl) { onTest(draft) }
@@ -604,7 +604,7 @@ private fun ProfileEditorDialog(
                                 projectId = projectId.trim().ifBlank { null },
                                 token = token.trim(),
                                 password = "",
-                                timeoutMs = timeout.toLongOrNull() ?: 10_000L,
+                                timeoutMs = timeout.toLongOrNull() ?: 20_000L,
                             )
                         )
                     },
