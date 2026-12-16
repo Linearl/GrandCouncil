@@ -28,6 +28,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -270,6 +271,8 @@ private fun ProfileEditorDialog(
     var agentType by remember { mutableStateOf(initial?.agentType ?: com.grandcouncil.remote.model.AgentType.REASONIX) }
     var connectionType by remember { mutableStateOf<com.grandcouncil.remote.connection.ConnectionType?>(initial?.type) }
     var projectId by remember { mutableStateOf(initial?.projectId ?: "") }
+    // tl2222 代理模式开关（默认开；向后兼容旧配置默认直连行为不变）
+    var desktopProxyMode by remember { mutableStateOf(initial?.desktopProxyMode ?: true) }
     // Android 17+ 本地网络权限：目标是局域网地址且未授权时，点「测试」先拉系统授权弹窗
     val requestLocalNetwork = rememberLocalNetworkPermissionRequest()
     // tl1539 简化：认证固定 TOKEN（不再提供无 token/密码方式），authMode 选择器与密码框移除
@@ -451,6 +454,27 @@ private fun ProfileEditorDialog(
                 // 高级可选项（网关/超时）——普通直连无需动；agent 类型固定 REASONIX 不再暴露
                 OutlinedField("项目（连的是多项目网关时可选，平时留空）", projectId) { projectId = it }
                 OutlinedField(stringResource(R.string.field_timeout), timeout) { timeout = it }
+                // tl2222 代理模式开关（默认开；向后兼容旧配置默认直连行为不变）
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "桌面代理模式",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = desktopProxyMode,
+                        onCheckedChange = { desktopProxyMode = it },
+                    )
+                }
+                Text(
+                    "开启后走桌面代理数据流（/tabs 列表 + inbox 发送 + /tabs/events 流式）；关闭走直连模式（/sessions + /submit）。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
                 // C2 宿主侧命令：按表单值生成 serve 启动命令（端口取 baseUrl，默认 18789）。
                 // 这是给「电脑上没装桌面版、用命令行」的人用的进阶方式——加一句说明，
                 // 否则普通用户看到一串命令不知道是什么、该不该管。
@@ -584,6 +608,7 @@ private fun ProfileEditorDialog(
                             token = token.trim(),
                             password = "",
                             timeoutMs = timeout.toLongOrNull() ?: 20_000L,
+                            desktopProxyMode = desktopProxyMode,
                         )
                         // Android 17+：局域网目标未授权时先走系统授权弹窗，结果回来再测
                         val launched = requestLocalNetwork(draft.baseUrl) { onTest(draft) }
@@ -605,6 +630,7 @@ private fun ProfileEditorDialog(
                                 token = token.trim(),
                                 password = "",
                                 timeoutMs = timeout.toLongOrNull() ?: 20_000L,
+                                desktopProxyMode = desktopProxyMode,
                             )
                         )
                     },

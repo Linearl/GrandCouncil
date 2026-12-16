@@ -9,6 +9,8 @@ import com.grandcouncil.remote.api.dto.ProjectSessionsDto
 import com.grandcouncil.remote.api.dto.ModelEntryDto
 import com.grandcouncil.remote.api.dto.SessionEntryDto
 import com.grandcouncil.remote.api.dto.StatusDto
+import com.grandcouncil.remote.api.dto.TabListEntryDto
+import com.grandcouncil.remote.api.dto.InboxReceiptDto
 import kotlinx.serialization.json.JsonObject
 import retrofit2.http.Body
 import retrofit2.http.GET
@@ -167,4 +169,51 @@ interface ReasonixApi {
     /** GET /models — 模型列表（ref/kind/active/default） */
     @GET("models")
     suspend fun models(): List<ModelEntryDto>
+
+    // ---- 桌面代理模式（tl2222：/tabs 系列，网关根级端点）----
+
+    /** GET /tabs — 列出桌面已开标签页（TabListEntry 数组） */
+    @GET("tabs")
+    suspend fun listTabs(): List<TabListEntryDto>
+
+    /** POST /tabs/open — 遥控开新 tab（不抢焦点）。返回 200 TabListEntry（与 list 对齐） */
+    @POST("tabs/open")
+    suspend fun openTab(@Body body: JsonObject): TabListEntryDto
+
+    /** POST /tabs/{id}/close — 遥控关 tab（仅 remoteOpened=true 的行可关）。返回 {"status":"ok"} */
+    @POST("tabs/{id}/close")
+    suspend fun closeTab(@retrofit2.http.Path("id") tabId: String): JsonObject
+
+    /** POST /tabs/{id}/cancel — 取消当前回合（等效桌面终止按钮）。返回 {"status":"stop_requested","stopLevel":1|2|3} */
+    @POST("tabs/{id}/cancel")
+    suspend fun cancelTab(@retrofit2.http.Path("id") tabId: String): JsonObject
+
+    // ---- 注入通道（POST /p/<id>/inbox/items，tl2222 增强）----
+
+    /**
+     * POST /p/{projectId}/inbox/items — 注入输入到 tab（代理模式发送通道）。
+     * 请求体：{"session":"<会话名>","input":"<文本>","source":"gateway-inbox:<deviceId>"}。
+     * 成功 202 + InboxReceipt（itemID/disposition/position/paused/idempotent/source）。
+     * disposition："immediate"（立即派发）/"followup"（回合结束发送）。
+     */
+    @POST("p/{projectId}/inbox/items")
+    suspend fun injectInboxItem(
+        @retrofit2.http.Path("projectId") projectId: String,
+        @Body body: JsonObject,
+    ): InboxReceiptDto
+
+    // ---- 历史读取（GET /p/<id>/history，代理模式正文源）----
+
+    /**
+     * GET /p/{projectId}/history — 读取指定项目的会话历史（代理模式正文源，tl2163 增量 cursor）。
+     * [sessionName] 非空时读取指定会话（/resume + history 组合的项目路由版本）。
+     * 用 Response<ResponseBody> 拿 X-History-Cursor 响应头（与直连模式 ReasonixAdapter 同款）。
+     */
+    @GET("p/{projectId}/history")
+    suspend fun projectHistory(
+        @retrofit2.http.Path("projectId") projectId: String,
+        @Query("session") sessionName: String? = null,
+        @Query("since") since: Int? = null,
+        @Query("prefix") prefix: String? = null,
+    ): retrofit2.Response<okhttp3.ResponseBody>
 }

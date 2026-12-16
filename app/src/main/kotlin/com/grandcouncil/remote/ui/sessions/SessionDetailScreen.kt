@@ -191,11 +191,12 @@ fun SessionDetailScreen(
     val listState = rememberLazyListState()
     // 历史消息按 turn 聚合：同一轮多工具过程合并为 ProcessCard（避免逐条平铺）
     val grouped = remember(state.messages) { groupMessages(state.messages) }
-    // 当前是否只能查看（本机未持有会话）。以页面内的实时结果为准：在本页刚接管成功就不再只读。
-    // 原先各处直接读 session.heldBy——那是进页面时的快照，接管成功后不会变（20261127 实测）。
-    val readOnly = session != null && !isHeldLocally(session.heldBy, state.acquiredHere, state.ownershipReleased)
-    // 本机持有（含在本页刚接管成功）。
-    val heldByMe = session != null && !readOnly
+    // tl2222 代理模式：inbox 通道始终可发（不转移所有权，无 heldBy 门）；直连模式按 heldLocally 判定
+    val isProxyMode = state.desktopProxyMode
+    val readOnly = if (isProxyMode) false
+    else session != null && !isHeldLocally(session.heldBy, state.acquiredHere, state.ownershipReleased)
+    // 本机持有（含在本页刚接管成功）；代理模式下恒 false（不显示接管/交还卡片）
+    val heldByMe = if (isProxyMode) false else session != null && !readOnly
     // 「已在手机上使用 / 交还给电脑」卡片不常驻画面中央（用户 20261127 定）：常挂在中央容易误触，
     // 所以先在中央显示约 3 秒，然后收拢成右上角（顶栏）的小图标；点图标回到中央，再点一下收起。
     // 规则见 heldCardCollapsed；只有「本机持有」这一态收拢，「获取所有权」「只读」两张卡片是未持有时的主要入口。
@@ -339,6 +340,27 @@ fun SessionDetailScreen(
                             }
                         }
                     }
+                    // tl2222 代理模式：遥控开的 tab 详情页加「关闭」入口（POST /tabs/<id>/close）
+                    // 桌面会拒非遥控开/运行中的 tab，错误码按契约表展示
+                    if (isProxyMode && state.tabEntry?.remoteOpened == true) {
+                        IconButton(
+                            onClick = {
+                                viewModel.closeRemoteTab { success ->
+                                    if (success) {
+                                        Toast.makeText(context, "已关闭桌面标签页", Toast.LENGTH_SHORT).show()
+                                        onNewChat() // 关闭后返回列表（复用 onNewChat 导航回列表）
+                                    }
+                                }
+                            },
+                            enabled = !state.remoteClosing && !state.running,
+                        ) {
+                            if (state.remoteClosing) {
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text("✕", style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
                     // 右上角「新建对话」（对标 rikkahub New Message）：进入空白新会话草稿
                     if (session != null && !state.newSessionBusy) {
                         IconButton(
@@ -478,6 +500,23 @@ fun SessionDetailScreen(
                             .padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
+                // tl2222 代理模式：disposition 驱动的状态条（「已排队，回合结束后发送」）
+                if (isProxyMode && state.inboxDisposition != null && !state.running) {
+                    val dispositionLabel = when (state.inboxDisposition) {
+                        "followup" -> "已排队，回合结束后发送"
+                        "immediate" -> "已发送，桌面正在处理…"
+                        else -> "已提交"
+                    }
+                    Text(
+                        dispositionLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f))
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
                 // Suggestion 胶囊（本地规则；非生成中显示，点击直接发送）
                 val suggestions = remember(state.messages, state.streaming) {
                     if (state.streaming != null) emptyList()
@@ -577,7 +616,7 @@ fun SessionDetailScreen(
         Column(Modifier.fillMaxSize().padding(padding)) {
             // 只在「电脑端正在使用」时显示这条说明（实时判断）。空闲会话不显示——
             // 页面中央已有「获取所有权」入口，两边重复；文案也不再写「显式点击/系统不会夺取」这类实现口吻。
-            if (readOnly && session.heldBy == HeldBy.OTHER && !state.acquiredHere) {
+            if (readOnly && session?.heldBy == HeldBy.OTHER && !state.acquiredHere) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     modifier = Modifier.fillMaxWidth(),
@@ -699,7 +738,8 @@ fun SessionDetailScreen(
                         // 用页面内的实时结果（readOnly）。
                         // 卡片本身整卡可点是否保留，属于设计调整（见问题文档 1b），这里不动。
                         // 卡片的收拢状态（cardCollapsed）与小图标都在顶栏，定义见 readOnly 附近。
-                        if (!state.ownershipReleased && session != null) {
+                        // tl2222 代理模式：接管/交还卡片隐藏（代理模式不转移所有权，inbox 通道始终可发）
+                        if (!isProxyMode && !state.ownershipReleased && session != null) {
                             val isHeldByMe = heldByMe
                             val isOther = !isHeldByMe && session.heldBy == HeldBy.OTHER && !state.acquiredHere
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

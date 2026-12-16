@@ -29,6 +29,11 @@ data class ConnectionProfile(
     val timeoutMs: Long = 20_000L,
     // TODO(M2)：自签名 TLS 开关——需自定义 TrustManager（穿透域名证书可选）
     val allowSelfSignedTls: Boolean = false,
+    /** 桌面代理模式（tl2222）：true=代理模式（GET /tabs 列表 + POST /p/<id>/inbox/items 发送 +
+     *  GET /tabs/events SSE 流），false=直连模式（现状 /sessions + /submit + /events SSE 全链）。
+     *  设备级开关——同一网关 baseUrl 即同一桌面，粒度=连接。默认 true（向后兼容旧配置默认直连行为不变，
+     *  但新功能以代理模式为主）。代理模式下心跳/租约/接管 UI 全部隐藏（结构性消失）。 */
+    val desktopProxyMode: Boolean = true,
 ) {
     /** 规范化 baseUrl：补 scheme、确保以斜杠结尾（Retrofit 要求）。
      *  补 scheme 的规则（tl1539）：无 scheme 的输入里，「公网域名」形态

@@ -183,3 +183,74 @@ data class ChildSessionDto(
     val path: String = "",
     val source: String = "",
 )
+
+// ---- 桌面代理模式（tl2222：/tabs 系列 DTO）----
+
+/**
+ * GET /tabs 响应元素（tl2222 契约 TabListEntry）。
+ * 字段全量按契约，ignoreUnknownKeys 容错。activityStatus 值域：
+ * thinking|streaming|waiting_confirmation|background_job|paused|error。
+ * phase 值域：starting|ready|lease_blocked|failed|closing。
+ */
+@Serializable
+data class TabListEntryDto(
+    val tabId: String = "",
+    /** serve 池 id（history/代理路由用），global tab 固定 "global" */
+    val projectId: String = "",
+    val workspaceRoot: String = "",
+    val scope: String = "",
+    val topicId: String? = null,
+    val sessionName: String? = null,
+    val sessionPath: String? = null,
+    val title: String = "",
+    val desktopLabel: String = "",
+    val desktopLabelSource: String = "",
+    val phase: String = "ready",
+    val running: Boolean = false,
+    /** 回合正在等人（RuntimeStatus().PendingPrompt） */
+    val pendingPrompt: Boolean = false,
+    /** 活动状态（设计稿 streamState 的现状名，契约硬点①：activityStatus 非 streamState） */
+    val activityStatus: String = "",
+    val turnId: String? = null,
+    /** 停止档位 0-3（三级停止升级镜像） */
+    val stopLevel: Int = 0,
+    /** 遥控开的 tab=true（GC 可关）；桌面用户开的=false（不可关） */
+    val remoteOpened: Boolean = false,
+    val openedAtUnix: Long = 0,
+)
+
+/** POST /tabs/open 请求体（scope：project|global；scope 省略时按 projectId/workspaceRoot 推断） */
+@Serializable
+data class TabsOpenRequest(
+    val scope: String? = null,
+    val projectId: String? = null,
+    val workspaceRoot: String? = null,
+    val topicId: String? = null,
+    val sessionPath: String? = null,
+)
+
+/** POST /p/{projectId}/inbox/items 响应（tl2222 增强：202 + receipt） */
+@Serializable
+data class InboxReceiptDto(
+    val itemID: String = "",
+    /** "immediate"（立即派发）/"followup"（回合结束发送） */
+    val disposition: String = "",
+    val position: Int = 0,
+    val paused: Boolean = false,
+    val idempotent: Boolean = false,
+    /** 来源回显（gateway-inbox:<deviceId>） */
+    val source: String = "",
+)
+
+/** POST /tabs/{id}/cancel 响应（stopLevel：1 温和取消/2 强制宽限/3 强杀） */
+@Serializable
+data class TabCancelResponseDto(
+    val status: String = "",
+    val stopLevel: Int = 0,
+)
+
+/** POST /tabs/{id}/close 响应 */
+@Serializable
+data class TabCloseResponseDto(
+    val status: String = "",
+)

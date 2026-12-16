@@ -107,5 +107,14 @@ class SseClient(
                 "$url?token=${profile.token}"
             } else url
         }
+
+        /** tl2222 代理模式：/tabs/events 事件流 URL（token 模式附加 ?token=） */
+        fun tabsEventsUrl(profile: ConnectionProfile): String {
+            val base = profile.normalizedBaseUrl()
+            val url = "${base}tabs/events"
+            return if (profile.authMode == AuthMode.TOKEN && profile.token.isNotBlank()) {
+                "$url?token=${profile.token}"
+            } else url
+        }
     }
 }

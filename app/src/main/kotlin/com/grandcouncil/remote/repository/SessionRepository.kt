@@ -2,6 +2,8 @@ package com.grandcouncil.remote.repository
 
 import com.grandcouncil.remote.DeviceIdentity
 import com.grandcouncil.remote.agent.AgentAdapterFactory
+import com.grandcouncil.remote.agent.HistoryCursorStore
+import com.grandcouncil.remote.agent.parseCursor
 import com.grandcouncil.remote.api.HttpClientFactory
 import com.grandcouncil.remote.api.ReasonixApi
 import com.grandcouncil.remote.api.dto.ChildSessionDto
@@ -12,6 +14,7 @@ import com.grandcouncil.remote.api.dto.StatusDto
 import com.grandcouncil.remote.connection.ConnectionProfile
 import com.grandcouncil.remote.model.RemoteMessage
 import com.grandcouncil.remote.model.RemoteSession
+import com.grandcouncil.remote.model.Role
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -387,4 +390,155 @@ class SessionRepository {
                 if (!resp.isSuccessful) error("HTTP ${resp.code()}")
             }.map { }
         }
+
+    // ---- 桌面代理模式（tl2222：/tabs 系列）----
+
+    /** GET /tabs — 列出桌面已开标签页（代理模式数据源） */
+    suspend fun listTabs(profile: ConnectionProfile): Result<List<com.grandcouncil.remote.api.dto.TabListEntryDto>> =
+        withContext(Dispatchers.IO) {
+            runCatching { HttpClientFactory.createApi(profile).listTabs() }
+        }
+
+    /**
+     * POST /tabs/open — 遥控开新 tab（不抢焦点）。
+     * 首读可能触发项目 serve 冷启动（~9-28s），调用方需给等待态（转圈+「桌面正在打开会话…」）。
+     * [scope]："project"|"global"；[projectId] 非空时传给网关路由。
+     * [sessionPath] 空=跟随最新或新建；非空=精确打开该会话。
+     */
+    suspend fun openTab(
+        profile: ConnectionProfile,
+        scope: String? = null,
+        projectId: String? = null,
+        workspaceRoot: String? = null,
+        topicId: String? = null,
+        sessionPath: String? = null,
+    ): Result<com.grandcouncil.remote.api.dto.TabListEntryDto> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val body = buildJsonObject {
+                    scope?.let { put("scope", JsonPrimitive(it)) }
+                    projectId?.let { put("projectId", JsonPrimitive(it)) }
+                    workspaceRoot?.let { put("workspaceRoot", JsonPrimitive(it)) }
+                    topicId?.let { put("topicId", JsonPrimitive(it)) }
+                    sessionPath?.let { put("sessionPath", JsonPrimitive(it)) }
+                }
+                HttpClientFactory.createApi(profile.copy(projectId = projectId)).openTab(body)
+            }
+        }
+
+    /** POST /tabs/{id}/close — 遥控关 tab（仅 remoteOpened=true 的行可关） */
+    suspend fun closeTab(profile: ConnectionProfile, tabId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                HttpClientFactory.createApi(profile).closeTab(tabId)
+            }.map { }
+        }
+
+    /** POST /tabs/{id}/cancel — 取消当前回合（等效桌面终止按钮；stopLevel 1/2/3 三级升级） */
+    suspend fun cancelTab(profile: ConnectionProfile, tabId: String): Result<com.grandcouncil.remote.api.dto.TabCancelResponseDto> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val json = HttpClientFactory.createApi(profile).cancelTab(tabId)
+                com.grandcouncil.remote.api.dto.TabCancelResponseDto(
+                    status = json["status"]?.jsonPrimitive?.contentOrNull ?: "",
+                    stopLevel = json["stopLevel"]?.jsonPrimitive?.intOrNull ?: 0,
+                )
+            }
+        }
+
+    /**
+     * POST /p/{projectId}/inbox/items — 注入输入到 tab（代理模式发送通道）。
+     * 2xx=排队了（disposition 区分 immediate/followup），4xx+code=被拒了。
+     */
+    suspend fun injectInboxItem(
+        profile: ConnectionProfile,
+        projectId: String,
+        sessionName: String?,
+        input: String,
+    ): Result<com.grandcouncil.remote.api.dto.InboxReceiptDto> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val body = buildJsonObject {
+                    sessionName?.let { put("session", JsonPrimitive(it)) }
+                    put("input", JsonPrimitive(input))
+                    put("source", JsonPrimitive("gateway-inbox:${com.grandcouncil.remote.DeviceIdentity.id()}"))
+                }
+                HttpClientFactory.createApi(profile.copy(projectId = projectId)).injectInboxItem(projectId, body)
+            }
+        }
+
+    /**
+     * GET /p/{projectId}/history — 读取指定项目的会话历史（代理模式正文源，tl2163 增量 cursor）。
+     * 返回 List<RemoteMessage>（与直连模式 loadHistory 同形态，UI 层无感知）。
+     * [sessionName] 非空时读取指定会话；null 时读当前绑定会话。
+     */
+    suspend fun loadProjectHistory(
+        profile: ConnectionProfile,
+        projectId: String,
+        sessionName: String?,
+    ): Result<List<RemoteMessage>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val api = HttpClientFactory.createApi(profile.copy(projectId = projectId, timeoutMs = 45_000L))
+            val cached = sessionName?.let { HistoryCursorStore.load(it) }
+            val resp = if (cached != null && sessionName != null) {
+                api.projectHistory(projectId, sessionName, since = cached.count, prefix = cached.digest)
+            } else {
+                api.projectHistory(projectId, sessionName)
+            }
+            val raw = resp.body()?.string().orEmpty()
+            val cursorHeader = resp.headers()["X-History-Cursor"]
+            val messages = parseHistoryResponseBody(raw)
+            val list = messages
+                .filter { it.role != "system" }
+                .map { it.toRemoteMessage() }
+            if (cursorHeader != null && sessionName != null) {
+                HistoryCursorStore.save(sessionName, parseCursor(cursorHeader))
+            }
+            list
+        }
+    }
+
+    /** 解析 /history 响应体：顶层数组（全量）或 envelope 对象（增量）。与 ReasonixAdapter 同款。 */
+    private fun parseHistoryResponseBody(raw: String): List<com.grandcouncil.remote.api.dto.HistoryMessageDto> {
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+            val element = json.parseToJsonElement(raw)
+            when (element) {
+                is kotlinx.serialization.json.JsonArray ->
+                    json.decodeFromJsonElement(
+                        kotlinx.serialization.builtins.ListSerializer(
+                            com.grandcouncil.remote.api.dto.HistoryMessageDto.serializer(),
+                        ),
+                        element,
+                    )
+                is kotlinx.serialization.json.JsonObject -> {
+                    val envelope = json.decodeFromJsonElement(
+                        com.grandcouncil.remote.api.dto.HistoryDeltaEnvelopeDto.serializer(),
+                        element,
+                    )
+                    envelope.messages
+                }
+                else -> emptyList()
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
 }
+
+private fun com.grandcouncil.remote.api.dto.HistoryMessageDto.toRemoteMessage(): RemoteMessage = RemoteMessage(
+    id = toolCallId?.takeIf { it.isNotBlank() } ?: "msg-${content.hashCode()}",
+    role = when (role) {
+        "user" -> Role.USER
+        "assistant" -> Role.ASSISTANT
+        "tool" -> Role.TOOL
+        "notice" -> Role.NOTICE
+        else -> Role.NOTICE
+    },
+    content = content,
+    reasoning = reasoning,
+    toolCalls = toolCalls?.map {
+        com.grandcouncil.remote.model.ToolCall(id = it.id, name = it.name, arguments = it.arguments)
+    } ?: emptyList(),
+)

@@ -94,6 +94,21 @@ data class SessionListUiState(
     /** 手动刷新转圈中（自动刷新静默，不置位） */
     val refreshing: Boolean = false,
     val error: String? = null,
+
+    // ---- tl2222 代理模式专属字段 ----
+
+    /** 代理模式 profileId 集合（desktopProxyMode=true 的连接） */
+    val proxyProfileIds: Set<String> = emptySet(),
+    /** profileId → GET /tabs 列表（代理模式数据源，桌面已开 tab 视图） */
+    val tabsByProfile: Map<String, List<com.grandcouncil.remote.api.dto.TabListEntryDto>> = emptyMap(),
+    /** 代理模式：「更多会话」入口（serve /sessions 只读全量浏览） */
+    val moreSessionsOpen: Boolean = false,
+    /** 代理模式：serve /sessions 全量列表（「更多会话」浏览用） */
+    val moreSessions: Map<String, List<RemoteSession>> = emptyMap(),
+    /** 代理模式：遥控开 tab 进行中（POST /tabs/open 等待冷启动） */
+    val remoteOpening: Boolean = false,
+    /** 代理模式：遥控开 tab 失败摘要（503 等） */
+    val remoteOpenError: String? = null,
 ) {
     /** 全部聚合会话（含连接） */
     val aggregated: List<AggregatedSession>
@@ -406,6 +421,9 @@ class SessionListViewModel(
             _uiState.value = _uiState.value.copy(loading = false, refreshing = false)
             return
         }
+        // tl2222：代理模式 profile 集合（desktopProxyMode=true 的连接）
+        val proxyIds = profiles.filter { it.desktopProxyMode }.map { it.id }.toSet()
+        _uiState.value = _uiState.value.copy(proxyProfileIds = proxyIds)
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(
                 loading = true,
@@ -417,12 +435,14 @@ class SessionListViewModel(
                     async {
                         val projectsResult = repository.listProjects(profile)
                         val statusResult = repository.getStatus(profile)
-                        Pair(profile, projectsResult to statusResult)
+                        // tl2222：代理模式加载 GET /tabs（桌面已开 tab 视图）
+                        val tabsResult = if (profile.desktopProxyMode) repository.listTabs(profile) else null
+                        Triple(profile, projectsResult to statusResult, tabsResult)
                     }
                 }
                 val failures = mutableListOf<String>()
                 jobs.forEach { job ->
-                    val (profile, results) = job.await()
+                    val (profile, results, tabsResult) = job.await()
                     val (projectsResult, statusResult) = results
                     projectsResult.onSuccess { projects ->
                         _uiState.value = _uiState.value.copy(
@@ -441,6 +461,21 @@ class SessionListViewModel(
                                 )
                                 ),
                         )
+                    }
+                    // tl2222：代理模式 tab 列表
+                    tabsResult?.onSuccess { tabs ->
+                        _uiState.value = _uiState.value.copy(
+                            tabsByProfile = _uiState.value.tabsByProfile + (profile.id to tabs),
+                        )
+                    }?.onFailure { e ->
+                        val msg = e.message ?: ""
+                        if (msg.contains("503") || msg.contains("desktop tab bridge")) {
+                            failures += "${profile.name}: 桌面代理桥未接线或桌面端版本过旧，请升级桌面端"
+                        } else if (msg.contains("404")) {
+                            failures += "${profile.name}: 桌面端需升级（无 /tabs 代理端点）"
+                        } else {
+                            failures += "${profile.name}: ${msg.ifBlank { "加载标签页失败" }}"
+                        }
                     }
                 }
                 if (failures.isNotEmpty()) {
@@ -527,6 +562,85 @@ class SessionListViewModel(
         _uiState.value = _uiState.value.copy(
             stoppedSectionExpanded = if (profileId in cur) cur - profileId else cur + profileId,
         )
+    }
+
+    // ---- tl2222 代理模式方法 ----
+
+    /**
+     * 代理模式：遥控开新 tab（POST /tabs/open）。
+     * 进度态转圈「桌面正在打开会话…」，首读可能 9-28s，失败显 503 摘要。
+     * [scope]："project"|"global"；[projectId] 非空时传给网关路由。
+     * [sessionPath] 空=跟随最新或新建；非空=精确打开该会话。
+     */
+    fun openRemoteTab(
+        profileId: String,
+        scope: String? = null,
+        projectId: String? = null,
+        workspaceRoot: String? = null,
+        topicId: String? = null,
+        sessionPath: String? = null,
+        onDone: (Result<com.grandcouncil.remote.api.dto.TabListEntryDto>) -> Unit = {},
+    ) {
+        val profile = _uiState.value.profiles.firstOrNull { it.id == profileId } ?: return
+        if (_uiState.value.remoteOpening) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(remoteOpening = true, remoteOpenError = null)
+            repository.openTab(profile, scope, projectId, workspaceRoot, topicId, sessionPath).fold(
+                onSuccess = { tab ->
+                    _uiState.value = _uiState.value.copy(remoteOpening = false)
+                    refresh() // 刷新 tab 列表
+                    onDone(Result.success(tab))
+                },
+                onFailure = { e ->
+                    val msg = e.message ?: ""
+                    val friendly = when {
+                        msg.contains("503") || msg.contains("desktop tab bridge") ->
+                            "桌面代理桥未接线或桌面端版本过旧，请升级桌面端"
+                        msg.contains("404") -> "桌面端需升级（无 /tabs/open 端点）"
+                        msg.contains("400") -> "请求参数不合法，请检查项目/工作区配置"
+                        msg.contains("open_failed") -> "桌面打开会话失败：$msg"
+                        else -> "打开会话失败：$msg"
+                    }
+                    _uiState.value = _uiState.value.copy(remoteOpening = false, remoteOpenError = friendly)
+                    onDone(Result.failure(e))
+                },
+            )
+        }
+    }
+
+    /** 代理模式：「更多会话」入口（serve /sessions 只读全量浏览） */
+    fun openMoreSessions(profileId: String) {
+        _uiState.value = _uiState.value.copy(moreSessionsOpen = true)
+        loadMoreSessions(profileId)
+    }
+
+    /** 代理模式：加载 serve /sessions 全量列表（「更多会话」浏览用） */
+    private fun loadMoreSessions(profileId: String) {
+        val profile = _uiState.value.profiles.firstOrNull { it.id == profileId } ?: return
+        viewModelScope.launch {
+            repository.listSessions(profile).fold(
+                onSuccess = { sessions ->
+                    _uiState.value = _uiState.value.copy(
+                        moreSessions = _uiState.value.moreSessions + (profileId to sessions),
+                    )
+                },
+                onFailure = { e ->
+                    _uiState.value = _uiState.value.copy(
+                        error = "加载会话列表失败：${e.message ?: "未知错误"}",
+                    )
+                },
+            )
+        }
+    }
+
+    /** 代理模式：关闭「更多会话」弹窗 */
+    fun closeMoreSessions() {
+        _uiState.value = _uiState.value.copy(moreSessionsOpen = false)
+    }
+
+    /** 代理模式：清空遥控开错误提示 */
+    fun clearRemoteOpenError() {
+        _uiState.value = _uiState.value.copy(remoteOpenError = null)
     }
 
     /**

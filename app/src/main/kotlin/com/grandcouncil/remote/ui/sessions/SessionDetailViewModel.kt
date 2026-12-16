@@ -111,6 +111,21 @@ data class SessionDetailUiState(
     val attachmentUploading: Boolean = false,
     /** 附件上传失败提示（UI 消费后清空） */
     val attachmentError: String? = null,
+
+    // ---- tl2222 代理模式专属字段 ----
+
+    /** 代理模式（true=GET /tabs + POST /p/<id>/inbox/items + GET /tabs/events；false=直连模式现状） */
+    val desktopProxyMode: Boolean = false,
+    /** 代理模式 tab 元数据（GET /tabs 列表项；null=未加载/非代理模式） */
+    val tabEntry: com.grandcouncil.remote.api.dto.TabListEntryDto? = null,
+    /** 代理模式 activityStatus（thinking|streaming|waiting_confirmation|background_job|paused|error） */
+    val activityStatus: String = "",
+    /** 代理模式：遥控开 tab 进行中（POST /tabs/open 等待冷启动 ~9-28s） */
+    val remoteOpening: Boolean = false,
+    /** 代理模式：遥控关 tab 进行中（POST /tabs/<id>/close 等待） */
+    val remoteClosing: Boolean = false,
+    /** 代理模式：disposition 驱动的排队提示（"immediate"=立即派发 / "followup"=回合结束发送） */
+    val inboxDisposition: String? = null,
 )
 
 /** 审批模式三档（对应 serve ask/auto/yolo）。label 只用于界面显示，wire 是发给 serve 的协议值——改 label 不影响协议 */
@@ -132,8 +147,15 @@ class SessionDetailViewModel(
     val uiState: StateFlow<SessionDetailUiState> = _uiState.asStateFlow()
 
     init {
+        // tl2222：代理模式判定（ConnectionProfile 设备级开关）
+        val isProxyMode = profile.desktopProxyMode
+        _uiState.value = _uiState.value.copy(desktopProxyMode = isProxyMode)
+
         // 收集联网/思考偏好（文档 §2.2 / §3.2 持久化）
-        startHeartbeat()
+        if (!isProxyMode) {
+            // 直连模式：心跳/租约/接管链（代理模式结构性不启动——心跳/租约/接管 UI 只属于直连模式）
+            startHeartbeat()
+        }
         viewModelScope.launch {
             prefs.webSearch.collect { enabled ->
                 _uiState.value = _uiState.value.copy(webSearchEnabled = enabled)
@@ -156,7 +178,11 @@ class SessionDetailViewModel(
             _uiState.value = _uiState.value.copy(childSessionAvailable = caps.contains("child-session"))
         }
         load()
-        observeEvents()
+        if (isProxyMode) {
+            observeProxyTabsEvents()
+        } else {
+            observeEvents()
+        }
     }
 
     fun load() {
@@ -165,15 +191,23 @@ class SessionDetailViewModel(
             // 保留「本页内的持有状态」（acquiredHere / ownershipReleased）：接管成功后紧接着就会调 load()，
             // 全量重置会把它抹回去——20261127 第二版实测：接管返回 204 后界面仍只读，就是因为这个。
             // 这两个字段描述的是「用户在本页做过的操作」，不属于「会话内容」，重新加载内容时不应丢。
+            // tl2222：代理模式保留 desktopProxyMode/tabEntry/activityStatus/inboxDisposition（load 重置不能抹掉模式与 tab 元数据）
             _uiState.value = SessionDetailUiState(
                 loading = true,
                 childSessionAvailable = _uiState.value.childSessionAvailable,
                 acquiredHere = _uiState.value.acquiredHere,
                 ownershipReleased = _uiState.value.ownershipReleased,
+                desktopProxyMode = _uiState.value.desktopProxyMode,
+                tabEntry = _uiState.value.tabEntry,
+                activityStatus = _uiState.value.activityStatus,
+                inboxDisposition = _uiState.value.inboxDisposition,
             )
             if (session == null) {
                 // 草稿模式（新建会话）：无历史，直接就绪
                 _uiState.value = _uiState.value.copy(loading = false)
+            } else if (_uiState.value.desktopProxyMode) {
+                // tl2222 代理模式：正文走 GET /p/<id>/history（tl2163 cursor 增量）
+                loadProxyHistory()
             } else {
             repository.loadHistory(profile, session).fold(
                 onSuccess = { messages ->
@@ -215,6 +249,58 @@ class SessionDetailViewModel(
             }
             }
         }
+    }
+
+    /**
+     * tl2222 代理模式：加载正文（GET /p/<id>/history，tl2163 cursor 增量）。
+     * 首读可能触发项目 serve 冷启动（~9-28s），失败展示 503 摘要。
+     */
+    private suspend fun loadProxyHistory() {
+        val s = session ?: return
+        val projectId = s.path.substringBeforeLast('/').substringAfterLast('/').ifBlank { "global" }
+        repository.loadProjectHistory(profile, projectId, s.id).fold(
+            onSuccess = { messages ->
+                val unique = messages.mapIndexed { i, m -> m.copy(id = "h-$i-${m.id}") }
+                _uiState.value = _uiState.value.copy(
+                    loading = false,
+                    messages = unique,
+                )
+                // 加载 tab 元数据（activityStatus/remoteOpened 等）
+                loadTabEntry()
+            },
+            onFailure = { e ->
+                val msg = e.message ?: "加载失败"
+                val friendly = if (msg.contains("503") || msg.contains("desktop tab bridge")) {
+                    "桌面代理桥未接线或桌面端版本过旧，请升级桌面端后重试"
+                } else if (msg.contains("404")) {
+                    "桌面端需升级（无 /tabs 代理端点）"
+                } else {
+                    "对话没有加载出来。请检查电脑上的 Reasonix 是否还在运行、网络是否连通，然后点「重试」"
+                }
+                _uiState.value = _uiState.value.copy(
+                    loading = false,
+                    error = friendly,
+                )
+            },
+        )
+    }
+
+    /** tl2222 代理模式：加载 tab 元数据（GET /tabs 列表中找本会话的 tab） */
+    private suspend fun loadTabEntry() {
+        val s = session ?: return
+        repository.listTabs(profile).fold(
+            onSuccess = { tabs ->
+                val tab = tabs.firstOrNull { it.sessionName == s.id || it.sessionPath == s.path }
+                if (tab != null) {
+                    _uiState.value = _uiState.value.copy(
+                        tabEntry = tab,
+                        activityStatus = tab.activityStatus,
+                        running = tab.running,
+                    )
+                }
+            },
+            onFailure = { /* tab 元数据加载失败不影响正文展示，静默 */ },
+        )
     }
 
     override fun onCleared() {
@@ -527,6 +613,204 @@ class SessionDetailViewModel(
         }
     }
 
+    /**
+     * tl2222 代理模式：GET /tabs/events SSE 事件流（事件流携带文本增量——桌面转录 30s 周期落盘，
+     * 正文轮询只作兜底）。线格式与 serve/tl2244 一致：首帧 `: connected`；事件帧 `data: <json>`；静默 15s `: ping`。
+     * data 帧三类：tab_event（frame.tabId 路由到对应 tab）/ runtime_event（列表刷新信号）/ gap（消费过慢丢帧，必须重置）。
+     */
+    private fun observeProxyTabsEvents() {
+        viewModelScope.launch {
+            var reconnectAttempt = 0
+            while (true) {
+                try {
+                    sseClient.events(SseClient.tabsEventsUrl(profile)).collect { event ->
+                        reconnectAttempt = 0
+                        // 任何事件到达 → 清除排队提示
+                        if (_uiState.value.queued) {
+                            _uiState.value = _uiState.value.copy(queued = false)
+                        }
+                        // 代理模式 SSE 事件解析（ServeEventDto 形态兼容：kind 字段复用）
+                        when (event.kind) {
+                            ServeEventKind.TURN_STARTED -> {
+                                _uiState.value = _uiState.value.copy(
+                                    running = true,
+                                    streaming = StreamingMessage(),
+                                    statusText = "开始处理…",
+                                    pendingApproval = null,
+                                    activityStatus = "streaming",
+                                )
+                            }
+                            ServeEventKind.REASONING -> {
+                                val s = _uiState.value.streaming ?: return@collect
+                                _uiState.value = _uiState.value.copy(streaming = s.copy(reasoning = s.reasoning + event.text))
+                            }
+                            ServeEventKind.TEXT -> {
+                                val s = _uiState.value.streaming ?: return@collect
+                                _uiState.value = _uiState.value.copy(streaming = s.copy(text = s.text + event.text))
+                            }
+                            ServeEventKind.MESSAGE -> finalizeStreaming()
+                            ServeEventKind.TOOL_DISPATCH -> {
+                                val tool = event.tool ?: return@collect
+                                val s = _uiState.value.streaming ?: return@collect
+                                _uiState.value = _uiState.value.copy(
+                                    streaming = s.copy(tools = s.tools + ChatTool(id = tool.id, name = tool.name, args = tool.args)),
+                                    statusText = "运行 ${tool.name}…",
+                                )
+                            }
+                            ServeEventKind.TOOL_RESULT -> {
+                                val tool = event.tool ?: return@collect
+                                val s = _uiState.value.streaming ?: return@collect
+                                _uiState.value = _uiState.value.copy(
+                                    streaming = s.copy(
+                                        tools = s.tools.map {
+                                            if (it.id == tool.id) it.copy(output = tool.output, error = tool.err, durationMs = tool.durationMs) else it
+                                        },
+                                    ),
+                                )
+                            }
+                            ServeEventKind.TURN_DONE -> {
+                                finalizeStreaming()
+                                _uiState.value = _uiState.value.copy(
+                                    running = false,
+                                    statusText = if (event.err != null) "回合失败：${event.err}" else "完成",
+                                    activityStatus = "",
+                                )
+                            }
+                            ServeEventKind.PHASE -> {
+                                if (event.text.isNotEmpty()) {
+                                    _uiState.value = _uiState.value.copy(statusText = event.text)
+                                }
+                            }
+                            // gap 帧：消费过慢丢帧，必须重置（重新拉正文 + 重新拉 tab 列表）
+                            "gap" -> {
+                                load()
+                            }
+                        }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // 事件流断开（网络/服务重启）：保持已渲染内容，指数退避后重连
+                    reconnectAttempt++
+                    val wait = (3000L shl (reconnectAttempt - 1).coerceAtMost(5)).coerceAtMost(60_000L)
+                    _uiState.value = _uiState.value.copy(
+                        statusText = "事件流断开，${wait / 1000}s 后重连（第 $reconnectAttempt 次）…",
+                    )
+                    delay(wait)
+                }
+            }
+        }
+    }
+
+    /**
+     * tl2222 代理模式：发送消息走 inbox 通道（POST /p/<id>/inbox/items）。
+     * receipt 的 disposition 驱动状态条（「已排队，回合结束后发送」）。
+     * 与直连模式 send() 不同：不需要 heldBy 所有权门（代理模式注入不转移所有权），
+     * 草稿保持 GC 本地，乐观插入用户消息，失败移除并恢复输入框文本。
+     */
+    fun sendProxy(text: String): Boolean {
+        val raw = text.trim()
+        if (raw.isEmpty()) return false
+        val s = session ?: return false
+        val projectId = s.path.substringBeforeLast('/').substringAfterLast('/').ifBlank { "global" }
+        val userMsg = RemoteMessage(
+            id = "user-${System.currentTimeMillis()}",
+            role = Role.USER,
+            content = raw,
+            timestamp = System.currentTimeMillis(),
+        )
+        _uiState.value = _uiState.value.copy(
+            messages = _uiState.value.messages + userMsg,
+            error = null,
+        )
+        viewModelScope.launch {
+            repository.injectInboxItem(profile, projectId, s.id, raw).fold(
+                onSuccess = { receipt ->
+                    // disposition 驱动状态条
+                    val dispositionText = when (receipt.disposition) {
+                        "immediate" -> "已发送，桌面正在处理…"
+                        "followup" -> "已排队，回合结束后发送"
+                        else -> "已提交"
+                    }
+                    _uiState.value = _uiState.value.copy(
+                        streaming = _uiState.value.streaming ?: StreamingMessage(),
+                        running = true,
+                        inboxDisposition = receipt.disposition,
+                        statusText = dispositionText,
+                    )
+                },
+                onFailure = { e ->
+                    // 失败移除乐观消息，恢复输入框文本
+                    _uiState.value = _uiState.value.copy(
+                        messages = _uiState.value.messages.filterNot { it.id == userMsg.id },
+                        actionNotice = "发送失败：${e.message ?: "未知错误"}",
+                        restoreInput = raw,
+                        running = false,
+                    )
+                },
+            )
+        }
+        return true
+    }
+
+    /**
+     * tl2222 代理模式：取消当前回合（POST /tabs/<id>/cancel，等效桌面终止按钮）。
+     * 连按 = 桌面终止按钮连按（L1 温和取消 → L2 强制宽限 15s 倒计时 → L3 强杀）；stopLevel 回显当前档位。
+     */
+    fun cancelProxy() {
+        val tabId = _uiState.value.tabEntry?.tabId ?: return
+        viewModelScope.launch {
+            repository.cancelTab(profile, tabId).fold(
+                onSuccess = { resp ->
+                    _uiState.value = _uiState.value.copy(
+                        statusText = "已请求停止（档位 ${resp.stopLevel}）",
+                        activityStatus = "paused",
+                    )
+                },
+                onFailure = { e ->
+                    val msg = e.message ?: ""
+                    val friendly = when {
+                        msg.contains("404") -> "tab 已不存在，请刷新列表"
+                        msg.contains("owner_elsewhere") -> "回合跑在另一进程，请在拥有它的进程里停止"
+                        msg.contains("workspace_starting") -> "工作区正在启动，请稍后重试"
+                        msg.contains("workspace_start_failed") -> "工作区启动失败，请查看桌面端错误信息"
+                        else -> "停止没有成功，请重试"
+                    }
+                    _uiState.value = _uiState.value.copy(actionNotice = friendly)
+                },
+            )
+        }
+    }
+
+    /**
+     * tl2222 代理模式：遥控关 tab（POST /tabs/<id>/close）。
+     * 桌面会拒非遥控开（remoteOpened=false）/运行中的 tab，错误码按契约表展示。
+     */
+    fun closeRemoteTab(onDone: (Boolean) -> Unit) {
+        val tabId = _uiState.value.tabEntry?.tabId ?: return onDone(false)
+        if (_uiState.value.remoteClosing) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(remoteClosing = true)
+            repository.closeTab(profile, tabId).fold(
+                onSuccess = {
+                    _uiState.value = _uiState.value.copy(remoteClosing = false)
+                    onDone(true)
+                },
+                onFailure = { e ->
+                    val msg = e.message ?: ""
+                    val friendly = when {
+                        msg.contains("403") || msg.contains("not_remote_opened") -> "该 tab 不是遥控打开的，无法远程关闭"
+                        msg.contains("409") || msg.contains("turn_running") -> "tab 有回合在跑，请先停止再关闭"
+                        msg.contains("404") -> "tab 已不存在，请刷新列表"
+                        else -> "关闭失败：$msg"
+                    }
+                    _uiState.value = _uiState.value.copy(remoteClosing = false, actionNotice = friendly)
+                    onDone(false)
+                },
+            )
+        }
+    }
+
     /** 流式消息固化进列表 */
     private fun finalizeStreaming() {
         val s = _uiState.value.streaming ?: return
@@ -594,6 +878,10 @@ class SessionDetailViewModel(
      * 之前就无条件清空输入框，「附件上传中点发送」那一支的文字因此被静默丢弃。
      */
     fun send(text: String): Boolean {
+        // tl2222 代理模式：走 inbox 通道（POST /p/<id>/inbox/items），不需要 heldBy 所有权门
+        if (_uiState.value.desktopProxyMode) {
+            return sendProxy(text)
+        }
         val raw = text.trim()
         // 前置检查集中在 sendPreflight（纯函数，有验收矩阵测试）：
         // 空文本 → 静默拦截；未持有所有权 → 拦截并提示（零网络请求，任务 36：接管只走显式按钮）；
@@ -800,8 +1088,12 @@ class SessionDetailViewModel(
         }
     }
 
-    /** 中止当前回合（POST /cancel） */
+    /** 中止当前回合（POST /cancel；代理模式走 POST /tabs/<id>/cancel） */
     fun cancel() {
+        if (_uiState.value.desktopProxyMode) {
+            cancelProxy()
+            return
+        }
         viewModelScope.launch {
             // 原先 runCatching { repository.cancel(profile) } 的结果没被使用：停止失败时没有任何反馈。
             repository.cancel(profile).fold(
