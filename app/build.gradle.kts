@@ -16,7 +16,7 @@ android {
         //——官方文档写明旧 targetSdk 的隐式授予只是临时过渡。对照实验旋钮 gcTargetSdk 已随
         // 根因定谳移除（20261214）。
         targetSdk = 37
-        versionCode = 13
+        versionCode = 14
         versionName = "0.1.12"
     }
 

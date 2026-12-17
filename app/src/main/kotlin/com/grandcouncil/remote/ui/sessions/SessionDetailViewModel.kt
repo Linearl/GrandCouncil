@@ -254,35 +254,42 @@ class SessionDetailViewModel(
     /**
      * tl2222 代理模式：加载正文（GET /p/<id>/history，tl2163 cursor 增量）。
      * 首读可能触发项目 serve 冷启动（~9-28s），失败展示 503 摘要。
+     *
+     * 前置：先 POST /resume 绑定目标会话——虚拟项目（global）的 history 只返回「当前绑定
+     * 会话」，不先绑定就一直加载不出来（tl2222 根因）。resume 失败即止，不读 history。
      */
     private suspend fun loadProxyHistory() {
         val s = session ?: return
         val projectId = s.path.substringBeforeLast('/').substringAfterLast('/').ifBlank { "global" }
-        repository.loadProjectHistory(profile, projectId, s.id).fold(
-            onSuccess = { messages ->
-                val unique = messages.mapIndexed { i, m -> m.copy(id = "h-$i-${m.id}") }
-                _uiState.value = _uiState.value.copy(
-                    loading = false,
-                    messages = unique,
-                )
-                // 加载 tab 元数据（activityStatus/remoteOpened 等）
-                loadTabEntry()
-            },
-            onFailure = { e ->
-                val msg = e.message ?: "加载失败"
-                val friendly = if (msg.contains("503") || msg.contains("desktop tab bridge")) {
-                    "桌面代理桥未接线或桌面端版本过旧，请升级桌面端后重试"
-                } else if (msg.contains("404")) {
-                    "桌面端需升级（无 /tabs 代理端点）"
-                } else {
-                    "对话没有加载出来。请检查电脑上的 Reasonix 是否还在运行、网络是否连通，然后点「重试」"
-                }
-                _uiState.value = _uiState.value.copy(
-                    loading = false,
-                    error = friendly,
+        repository.resumeSession(profile, projectId, s.path).fold(
+            onSuccess = {
+                repository.loadProjectHistory(profile, projectId, s.id).fold(
+                    onSuccess = { messages ->
+                        val unique = messages.mapIndexed { i, m -> m.copy(id = "h-$i-${m.id}") }
+                        _uiState.value = _uiState.value.copy(
+                            loading = false,
+                            messages = unique,
+                        )
+                        // 加载 tab 元数据（activityStatus/remoteOpened 等）
+                        loadTabEntry()
+                    },
+                    onFailure = { e -> _uiState.value = _uiState.value.copy(loading = false, error = proxyHistoryError(e)) },
                 )
             },
+            onFailure = { e -> _uiState.value = _uiState.value.copy(loading = false, error = proxyHistoryError(e)) },
         )
+    }
+
+    /** tl2222 代理模式：正文/绑定失败的用户可读文案（不透出内部状态码与异常原文） */
+    private fun proxyHistoryError(e: Throwable): String {
+        val msg = e.message ?: "加载失败"
+        return if (msg.contains("503") || msg.contains("desktop tab bridge")) {
+            "桌面代理桥未接线或桌面端版本过旧，请升级桌面端后重试"
+        } else if (msg.contains("404")) {
+            "桌面端需升级（无 /tabs 代理端点）"
+        } else {
+            "对话没有加载出来。请检查电脑上的 Reasonix 是否还在运行、网络是否连通，然后点「重试」"
+        }
     }
 
     /** tl2222 代理模式：加载 tab 元数据（GET /tabs 列表中找本会话的 tab） */

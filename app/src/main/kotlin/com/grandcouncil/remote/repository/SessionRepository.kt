@@ -468,6 +468,24 @@ class SessionRepository {
         }
 
     /**
+     * POST /resume — 绑定指定会话（tl2222 代理模式读取前的必要前置）。
+     *
+     * 虚拟项目（global）的 GET /p/<id>/history 只返回「当前绑定会话」的历史，必须先用 /resume
+     * 把目标会话绑上才能读到内容（否则对话一直加载不出来）。真实项目同样先绑定再读，行为一致。
+     * body 形态与直连模式 ReasonixAdapter.loadSessionHistory 一致：{"path": "<会话文件绝对路径>"}。
+     */
+    suspend fun resumeSession(
+        profile: ConnectionProfile,
+        projectId: String,
+        sessionPath: String,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val api = HttpClientFactory.createApi(profile.copy(projectId = projectId, timeoutMs = 45_000L))
+            api.resume(JsonObject(mapOf("path" to JsonPrimitive(sessionPath))))
+        }.map { }
+    }
+
+    /**
      * GET /p/{projectId}/history — 读取指定项目的会话历史（代理模式正文源，tl2163 增量 cursor）。
      * 返回 List<RemoteMessage>（与直连模式 loadHistory 同形态，UI 层无感知）。
      * [sessionName] 非空时读取指定会话；null 时读当前绑定会话。
