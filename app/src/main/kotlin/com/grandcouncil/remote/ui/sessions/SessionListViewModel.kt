@@ -139,17 +139,49 @@ data class SessionListUiState(
             if (query.isNotEmpty()) {
                 list = list.filter { it.session.title.contains(query, ignoreCase = true) }
             }
-            return when (filter) {
-                SessionFilter.ALL -> list
-                SessionFilter.RUNNING -> list.filter { it.session.isCurrent }
-                SessionFilter.PENDING -> list.filter { it.session.heldBy == HeldBy.ME }
-                SessionFilter.FAILED -> emptyList()
-                SessionFilter.FAVORITES -> list.filter { "${it.profile.id}:${it.session.id}" in favorites }
+            // tl2332：按真实状态筛选（服务端事实），不再拿 isCurrent/heldBy 当状态
+            return list.filter { item ->
+                val states = realStatesOf(item.session, tabFor(item))
+                matchesFilter(filter, states, isFavorite(item))
             }
         }
 
+    /** tl2332：会话是否收藏（sessionKey=profileId:sessionId） */
+    private fun isFavorite(item: AggregatedSession): Boolean =
+        "${item.profile.id}:${item.session.id}" in favorites
+
+    /**
+     * tl2332：找到会话对应的桌面 tab（代理模式事实源）。直连会话返回 null。
+     * 连接/项目/会话匹配按 tl2330 身份（避免同名标签误关联）。
+     */
+    private fun tabFor(item: AggregatedSession): com.grandcouncil.remote.api.dto.TabListEntryDto? {
+        if (!item.profile.desktopProxyMode) return null
+        val tabs = tabsByProfile[item.profile.id] ?: return null
+        return tabs.firstOrNull { it.sessionName == item.session.id || it.sessionPath == item.session.path }
+    }
+
     /** 在线设备数（服务器信息已加载的） */
     val onlineCount: Int get() = serveInfoByProfile.size
+
+    /**
+     * tl2332：某筛选是否可用（任务书：无失败信号时说明不可用或隐藏该筛选，避免固定返回空表）。
+     * - FAILED：仅当任一会话有失败事实（tab.phase=failed/activityStatus=error）才可用；
+     *   直连无失败信号 → 禁用（不固定返回空表）。
+     * - RUNNING / PENDING：代理通道有事实信号可用；直连仅 RUNNING 有 isCurrent 证据。
+     */
+    fun filterSupported(filter: SessionFilter): Boolean = when (filter) {
+        SessionFilter.ALL, SessionFilter.FAVORITES -> true
+        SessionFilter.FAILED -> aggregated.any { item ->
+            val tab = tabsByProfile[item.profile.id]?.firstOrNull {
+                it.sessionName == item.session.id || it.sessionPath == item.session.path
+            }
+            tab != null && (tab.phase == "failed" || tab.activityStatus == "error")
+        }
+        SessionFilter.RUNNING, SessionFilter.PENDING -> {
+            // 代理通道有事实信号；直连仅 RUNNING 可证实（heldBy/isCurrent 不等于运行/待审批）
+            aggregated.any { it.profile.desktopProxyMode } || filter == SessionFilter.RUNNING
+        }
+    }
 
     /**
      * 搜索模式结果（任务 537）：query 非空时跨「全部已加载项目」的标题过滤，
@@ -168,6 +200,10 @@ data class SessionListUiState(
                         .filter { it.title.contains(query, ignoreCase = true) }
                         .map { AggregatedSession(it, profile, projectId = project.id) }
                 }
+            }.filter { item ->
+                // tl2332 搜索联动：搜索结果同样遵守状态筛选（与 filteredSessions 同一判定源）
+                val states = realStatesOf(item.session, tabFor(item))
+                matchesFilter(filter, states, isFavorite(item))
             }
         }
 
@@ -318,16 +354,33 @@ class SessionListViewModel(
         _uiState.value = _uiState.value.copy(error = null)
     }
 
-    /** 新建会话（目标：设备筛选中选中的设备，否则第一个连接）；成功回调进入草稿聊天 */
+    /**
+     * 新建会话（目标：设备筛选中选中的设备，否则第一个连接）；成功回调进入草稿聊天。
+     * tl2332：通道分流——代理在选定项目调用一次 POST /tabs/open，用返回的真实标识选中、刷新去重；
+     * 直连沿用原有 POST /new 新建逻辑。
+     */
     fun newSession(onCreated: (ConnectionProfile) -> Unit = {}) {
         val profiles = _uiState.value.profiles
         val target = _uiState.value.deviceFilter
             ?.let { id -> profiles.firstOrNull { it.id == id } }
             ?: profiles.firstOrNull() ?: return
-        viewModelScope.launch {
-            repository.newSession(target).onSuccess {
-                refresh()
-                onCreated(target)
+        if (target.desktopProxyMode) {
+            // 代理模式：POST /tabs/open 在选定项目新建桌面标签（返回真实 tabId）
+            val projectId = _uiState.value.deviceFilter?.let { _ ->
+                _uiState.value.projectsByProfile[target.id]?.firstOrNull()?.id
+            }
+            openRemoteTab(target.id, scope = if (projectId == null) "global" else "project", projectId = projectId) { result ->
+                result.onSuccess {
+                    refresh() // 刷新 tab 列表并去重（openRemoteTab 已 refresh，这里确保列表数据源一致）
+                    onCreated(target)
+                }
+            }
+        } else {
+            viewModelScope.launch {
+                repository.newSession(target).onSuccess {
+                    refresh()
+                    onCreated(target)
+                }
             }
         }
     }

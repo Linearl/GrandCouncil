@@ -85,7 +85,66 @@ class SseClient(
         }
     }
 
+    /**
+     * tl2331：订阅桌面代理 /tabs/events 事件流，解析为**外层** [TabEventEnvelopeDto]。
+     *
+     * 与 [events] 同款断线自动重连（GC-23 退避），但解析外层 envelope（type=tab_event/runtime_event/gap），
+     * 由调用方按 frame.tabId 分发到目标标签、按 gap 重新核对。
+     * 未知结构留可诊断计数（[unknownProxyEventCount]），不记录原始正文/凭据/查询串。
+     */
+    fun tabEvents(eventsUrl: String): Flow<com.grandcouncil.remote.api.dto.TabEventEnvelopeDto> = callbackFlow {
+        val request = Request.Builder().url(eventsUrl).build()
+        val backoffMs = java.util.concurrent.atomic.AtomicLong(INITIAL_BACKOFF_MS)
+        val current = java.util.concurrent.atomic.AtomicReference<EventSource?>(null)
+        val reconnectJob = launch {
+            while (true) {
+                val disconnected = kotlinx.coroutines.channels.Channel<Unit>(
+                    kotlinx.coroutines.channels.Channel.CONFLATED,
+                )
+                val listener = object : EventSourceListener() {
+                    override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
+                        backoffMs.set(INITIAL_BACKOFF_MS)
+                        runCatching {
+                            json.decodeFromString(
+                                com.grandcouncil.remote.api.dto.TabEventEnvelopeDto.serializer(),
+                                data,
+                            )
+                        }
+                            .onSuccess { trySend(it) }
+                            .onFailure {
+                                // 未知结构：留可诊断计数，不记录原始正文/凭据/查询串
+                                unknownProxyEventCount++
+                            }
+                    }
+
+                    override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                        disconnected.trySend(Unit)
+                    }
+
+                    override fun onClosed(eventSource: EventSource) {
+                        disconnected.trySend(Unit)
+                    }
+                }
+                val es = EventSources.createFactory(client).newEventSource(request, listener)
+                current.set(es)
+                disconnected.receive()
+                es.cancel()
+                current.compareAndSet(es, null)
+                delay(backoffMs.get())
+                backoffMs.updateAndGet { (it * 2).coerceAtMost(MAX_BACKOFF_MS) }
+            }
+        }
+        awaitClose {
+            reconnectJob.cancel()
+            current.getAndSet(null)?.cancel()
+        }
+    }
+
     companion object {
+        /** tl2331：未知代理事件结构计数（可诊断；不记录原始正文/凭据/查询串） */
+        @Volatile
+        var unknownProxyEventCount: Int = 0
+
         /** 指数退避参数：1s 起倍增，30s 封顶（收到事件即重置） */
         private const val INITIAL_BACKOFF_MS = 1_000L
         private const val MAX_BACKOFF_MS = 30_000L

@@ -47,6 +47,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -182,10 +183,11 @@ fun SessionDrawerContent(
             ),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
         )
-        // 状态筛选
+        // 状态筛选（tl2332：无失败信号时「失败」筛选禁用）
         FilterRow(
             current = state.filter,
             onSelect = { viewModel.setFilter(it) },
+            isAvailable = { state.filterSupported(it) },
         )
 
         // 会话列表（占满剩余空间）
@@ -559,16 +561,33 @@ private fun WorkspaceRow(
 }
 
 @Composable
-private fun FilterRow(current: SessionFilter, onSelect: (SessionFilter) -> Unit) {
+private fun FilterRow(
+    current: SessionFilter,
+    onSelect: (SessionFilter) -> Unit,
+    isAvailable: (SessionFilter) -> Boolean = { true },
+) {
+    // tl2337：筛选栏可见性——当前筛选高亮 + 横向可滚动提示（末项可见）
     LazyRow(
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         items(SessionFilter.entries) { filter ->
+            val available = isAvailable(filter)
             FilterChip(
                 selected = current == filter,
-                onClick = { onSelect(filter) },
+                // tl2332：无失败信号时该筛选不可用（隐藏/禁用，避免固定返回空表）
+                onClick = { if (available) onSelect(filter) },
+                enabled = available,
                 label = { Text(filter.label) },
+                // tl2337：当前筛选用主色高亮，其余用默认色（可发现性）
+                colors = if (current == filter) {
+                    FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                } else {
+                    FilterChipDefaults.filterChipColors()
+                },
             )
         }
     }
@@ -865,7 +884,15 @@ private fun LazyListScope.projectWithSessions(
     }
     if (!expanded) return
 
-    val keySessions = cachedSessions.orEmpty()
+    // tl2332：项目树也按真实状态筛选（与列表/搜索同一判定源）——绕过过滤=反例失败（验收④）
+    val keySessions = cachedSessions.orEmpty().filter { s ->
+        val agg = AggregatedSession(s, profile, projectId = project.id)
+        val tab = state.tabsByProfile[profile.id]?.firstOrNull {
+            it.sessionName == s.id || it.sessionPath == s.path
+        }
+        val states = realStatesOf(s, tab)
+        matchesFilter(state.filter, states, "${profile.id}:${s.id}" in state.favorites)
+    }
     val loadError = projectErrors[key]
     val isLoading = key in state.sessionsLoading
     if (loadError != null) {
@@ -1225,10 +1252,11 @@ private fun SwipeRevealItem(
 
     Box(modifier.clipToBounds()) {
         // 底层：操作按钮（右对齐，横向排列；end padding 对齐卡片右缘，避免未滑动时露出缝隙）
+        // tl2337：底层背景用 surfaceContainerLow（与卡片同色），避免静止卡片右缘露出红色删除背景
         Box(
             Modifier
                 .matchParentSize()
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                .background(MaterialTheme.colorScheme.surfaceContainerLow),
             contentAlignment = Alignment.CenterEnd,
         ) {
             actions(close)

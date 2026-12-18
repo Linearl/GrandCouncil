@@ -341,3 +341,75 @@ private val STATUS_409 = Regex("(?<!\\d)409(?!\\d)")
 
 /** 「HTTP 4xx/5xx」状态码片段本身（可带冒号）。只剔除这一段，后面的文字原样保留 */
 private val STATUS_PREFIX = Regex("HTTP\\s*\\d{3}\\s*[:：]?\\s*", RegexOption.IGNORE_CASE)
+
+// ========== tl2333：代理模式发送前置校验（纯函数，JVM 可测） ==========
+
+/**
+ * tl2333：代理模式发送前置检查（纯函数，JVM 可测）。
+ *
+ * 与直连模式 [sendPreflight] 平行：代理模式走 inbox 通道，无 heldBy 所有权门，
+ * 但同样要拦「上传中丢弃附件静默发文字」的场景。附件就绪（attachmentRef != null）时
+ * 通过 ref 前缀随消息发送；上传中禁止丢弃附件后只发文字。
+ *
+ * 判断顺序：
+ * 1. 空文本且无附件 → 静默拦截（没什么可发）
+ * 2. 附件上传中 → 拦截并提示稍候（fail-closed：上传完成前不能丢弃附件只发文字）
+ * 3. 放行
+ */
+fun proxySendPreflight(raw: String, attachmentUploading: Boolean, attachmentRef: String?): SendPreflight {
+    if (raw.trim().isEmpty() && attachmentRef == null) {
+        return SendPreflight.Blocked(reason = "", keepInput = false, silent = true)
+    }
+    if (attachmentUploading) {
+        return SendPreflight.Blocked(reason = "图片还在上传，请稍候再发送")
+    }
+    return SendPreflight.Allowed
+}
+
+/**
+ * tl2333：代理发送的 wire 输入（纯函数，JVM 可测）。
+ * 有附件时在文本头部嵌 @ref（与直连模式 send() 的 withRef 一致）；无附件返回原文。
+ */
+fun proxyWireInput(raw: String, attachmentRef: String?): String =
+    attachmentRef?.let { "@$it $raw" } ?: raw
+
+// ========== tl2334：审批请求生命周期（纯函数，JVM 可测） ==========
+
+/** tl2334：审批卡片状态（pending=等待决定 / submitting=提交中 / done=已终结） */
+enum class ApprovalCardState { PENDING, SUBMITTING, DONE }
+
+/**
+ * tl2334：审批卡片的完整生命周期状态（纯函数，JVM 可测）。
+ *
+ * 背景：原先 approve() 在发请求前就清 pendingApproval，失败后卡片消失、只剩提示，
+ * 用户无法判断决定是否生效、也无法重试。现在卡片保留到收到成功回执或权威状态确认终结才移除。
+ *
+ * @param id 审批编号（ApprovalEventDto.id）
+ * @param allow 用户选择（true=允许 / false=拒绝）
+ * @param sessionScope 会话范围
+ * @param persist 是否持久化
+ * @param state 当前卡片状态
+ * @param retryable 是否允许重试（请求明确失败且同一审批仍在等待时为 true）
+ */
+data class ApprovalLifecycle(
+    val id: String,
+    val allow: Boolean,
+    val sessionScope: Boolean,
+    val persist: Boolean,
+    val state: ApprovalCardState,
+    val retryable: Boolean = false,
+)
+
+/**
+ * tl2334：审批请求返回后的状态流转（纯函数，JVM 可测）。
+ *
+ * 成功 → DONE（卡片移除）；失败 → PENDING + retryable=true（卡片保留，允许重试）。
+ * 迟到的旧回执不能清掉新卡：调用方须核对 id 匹配才应用结果。
+ */
+fun approvalOutcome(
+    result: Result<Unit>,
+    lifecycle: ApprovalLifecycle,
+): ApprovalLifecycle = result.fold(
+    onSuccess = { lifecycle.copy(state = ApprovalCardState.DONE, retryable = false) },
+    onFailure = { lifecycle.copy(state = ApprovalCardState.PENDING, retryable = true) },
+)

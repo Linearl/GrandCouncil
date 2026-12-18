@@ -27,6 +27,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Icon
@@ -110,6 +111,7 @@ fun ConnectionScreen(
             editorError = state.editorError,
             editorTestResults = state.editorTestResults,
             testPassed = state.editorTestPassed,
+            isNewEditor = state.isNewEditor,
         )
     }
 }
@@ -316,7 +318,8 @@ private fun ProfileItem(
     }
 }
 
-/** 连接编辑/新建对话框（含向导文案；C2 宿主命令 + C3 保存前必测） */
+/** 连接编辑/新建对话框（含向导文案；C2 宿主命令 + C3 保存前必测）。
+ *  tl2336：首次添加（isNewEditor=true）直达扫码/粘贴，跳过表单；已有连接仍走完整表单。 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ProfileEditorDialog(
@@ -329,6 +332,7 @@ private fun ProfileEditorDialog(
     editorError: String? = null,
     editorTestResults: List<ConnectionTester.TestResult> = emptyList(),
     testPassed: Boolean = false,
+    isNewEditor: Boolean = false,
 ) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var baseUrl by remember { mutableStateOf(initial?.baseUrl ?: "") }
@@ -371,6 +375,55 @@ private fun ProfileEditorDialog(
             // tl1552：内容可滚动——最近链接行加入后对话框固定高度装不下，不滚动会把
             // 其后所有行整体裁掉不可见（顺带修复旧版帮助文案被裁）。
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                // tl2336：首次添加直达扫码/粘贴（跳过表单），已有连接仍走完整表单
+                if (isNewEditor && baseUrl.isBlank()) {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                        Text(
+                            "快速添加连接",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                        Text(
+                            "扫码或粘贴连接串，自动填入地址和令牌",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            TextButton(
+                                onClick = { scanLauncher.launch(Intent(editorContext, ScannerActivity::class.java)) },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("📷 扫码", style = MaterialTheme.typography.labelMedium)
+                            }
+                            val pasteClipboard = LocalClipboardManager.current
+                            TextButton(
+                                onClick = {
+                                    val text = pasteClipboard.getText()?.toString()?.trim() ?: ""
+                                    val (clean, scanned) = splitScannedUrl(text)
+                                    if (text.isNotEmpty() && isValidPairUrl(clean)) {
+                                        baseUrl = clean
+                                        if (scanned != null) token = scanned
+                                        onDraftEdited()
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("📋 粘贴", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                        Text(
+                            "也可以手动输入 ↓",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                    }
+                }
                 // C3 体验强化（20261213）：保存前测试的逐层实时结果放表单顶部——
                 // 「测试中」期间同向导式逐层出现 ✓/✗，用户能看到进行到哪一层、卡在哪层，
                 // 不再是只变按钮的 12s 黑等待；测试/保存分离后通过态也有明确提示。

@@ -254,3 +254,54 @@ data class TabCancelResponseDto(
 data class TabCloseResponseDto(
     val status: String = "",
 )
+
+// ---- tl2331 桌面代理 /tabs/events SSE 外层报文 ----
+
+/**
+ * tl2331：GET /tabs/events 的**外层**报文（desktop/gateway_tabs_bridge.go fanoutEnvelope）。
+ *
+ * 三种 type：
+ *  - `tab_event`：某桌面标签的 wire 帧（frame=WireEventTab，含 tabId + 事件正文）——
+ *    只有目标 tabId 的帧才能改本页正文/排队提示/审批/停止状态（任务书：按标签分发事件）。
+ *  - `runtime_event`：应用级状态推送（tab:meta、runtime-state:changed 等，name+payload）——
+ *    列表刷新信号交给现有列表数据源（与 tl2332 衔接），不改正文。
+ *  - `gap`：消费过慢丢帧标记（dropped=N）——必须重新核对（tl2329 历史读取 + 标签状态）。
+ *
+ * 旧 GC 把外层 envelope 当扁平 ServeEventDto 解析（kind 恒空），事件全被静默丢弃——本 DTO 修正。
+ */
+@Serializable
+data class TabEventEnvelopeDto(
+    /** "tab_event" | "runtime_event" | "gap" */
+    val type: String = "",
+    /** runtime_event 事件名（如 tab:meta / runtime-state:changed） */
+    val name: String = "",
+    /** runtime_event 负载 */
+    val payload: kotlinx.serialization.json.JsonElement? = null,
+    /** tab_event 的 wire 帧（WireEventTab：tabId + kind/text/tool/…） */
+    val frame: TabWireFrameDto? = null,
+    /** gap 标记丢失帧数 */
+    val dropped: Int = 0,
+) {
+    companion object {
+        const val TYPE_TAB_EVENT = "tab_event"
+        const val TYPE_RUNTIME_EVENT = "runtime_event"
+        const val TYPE_GAP = "gap"
+    }
+}
+
+/**
+ * tl2331：tab_event 的 wire 帧（WireEventTab：tabcore.ToWireTab）。
+ * 字段与 [ServeEventDto] 对齐（kind/text/reasoning/tool/approval/err/outcome）+ tabId 路由键。
+ * ignoreUnknownKeys 容错（wire 字段随版本演进）。
+ */
+@Serializable
+data class TabWireFrameDto(
+    val tabId: String = "",
+    val kind: String = "",
+    val text: String = "",
+    val reasoning: String = "",
+    val tool: ToolEventDto? = null,
+    val approval: ApprovalEventDto? = null,
+    val err: String? = null,
+    val outcome: String? = null,
+)

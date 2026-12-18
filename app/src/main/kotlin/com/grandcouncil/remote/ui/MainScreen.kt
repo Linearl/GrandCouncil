@@ -178,6 +178,7 @@ fun MainScreen(
         }
         Scaffold(
             topBar = {
+                // tl2335：合并聊天与配置双顶栏——主行放菜单、会话名；次行放设备、项目和连接模式或只读原因
                 TopAppBar(
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
@@ -185,15 +186,32 @@ fun MainScreen(
                         }
                     },
                     title = {
-                        Text(
-                            when (section) {
-                                MainSection.CHAT -> selectedSession?.session?.title ?: "会话"
-                                MainSection.CONFIG -> "配置"
-                                MainSection.DEMO -> "演示"
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Column {
+                            Text(
+                                when (section) {
+                                    MainSection.CHAT -> selectedSession?.session?.title ?: "会话"
+                                    MainSection.CONFIG -> "配置"
+                                    MainSection.DEMO -> "演示"
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            // 次行：设备、项目和连接模式或只读原因
+                            if (section == MainSection.CHAT && selectedSession != null) {
+                                val sel = selectedSession
+                                Text(
+                                    buildString {
+                                        append(sel?.profile?.name ?: "")
+                                        if (!sel?.projectId.isNullOrBlank()) append(" · ${sel?.projectId}")
+                                        if (sel?.profile?.desktopProxyMode == true) append(" · 代理")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     },
                 )
             },

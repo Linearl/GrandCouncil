@@ -173,7 +173,10 @@ fun SessionDetailScreen(
     ),
 ) {
     val state by viewModel.uiState.collectAsState()
-    var input by remember { mutableStateOf(initialInputText.orEmpty()) }
+    // tl2330：输入框绑定到会话身份隔离的草稿（state.input），切换会话各留各的。
+    // 不再用无键 remember——那会让 A 的输入串到 B（tl2330 现场）。
+    val input = state.input
+    val setInput: (String) -> Unit = { viewModel.setInput(it) }
     // 思考档位选择底部弹层（文档 §2.4：上拉菜单，滑杆+刻度行）
     var effortSheetOpen by remember { mutableStateOf(false) }
     // 用户输入预览模式（右上角 📋，对标 rikkahub Chat Options）
@@ -184,10 +187,14 @@ fun SessionDetailScreen(
     val prefs = remember { AppPreferences(context) }
     var density by remember { mutableStateOf(DensityPreset.COMFORTABLE) }
     LaunchedEffect(Unit) { prefs.density.collect { density = it } }
+    // tl2330：系统分享进入时预填草稿（一次性，写入本会话隔离草稿）
+    LaunchedEffect(initialInputText) {
+        initialInputText?.takeIf { it.isNotBlank() }?.let { viewModel.setInput(input.ifBlank { it }) }
+    }
     // T5 发送失败恢复输入框文本
     LaunchedEffect(state.restoreInput) {
         state.restoreInput?.let { restored ->
-            input = restored
+            setInput(restored)
             viewModel.clearRestoreInput()
         }
     }
@@ -315,157 +322,7 @@ fun SessionDetailScreen(
     Scaffold(
         modifier = modifier,
         snackbarHost = { SnackbarHost(actionNoticeHost) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(session?.title ?: "新会话", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                },
-                actions = {
-                    if (readOnly) {
-                        // 只读标识。原先这里写的是 session?.heldBy == OTHER——进页面时的快照；
-                        // 本页接管成功后快照不变，标识会一直挂着。
-                        Text(
-                            "🔒 只读",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(end = 8.dp),
-                        )
-                    } else if (heldByMe) {
-                        // 本机持有：交还入口收拢在这里（顶栏右上角的小图标），点开才在画面中央显示卡片
-                        IconButton(
-                            onClick = { cardCollapsed = heldCardCollapsed(cardCollapsed, HeldCardEvent.ICON_TAPPED) },
-                            enabled = !state.releasingOwnership,
-                            modifier = Modifier.semantics { contentDescription = handbackIconDescription },
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (cardCollapsed) MaterialTheme.colorScheme.primaryContainer
-                                        else MaterialTheme.colorScheme.primary,
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text("📱", style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                    }
-                    // tl2222 代理模式：遥控开的 tab 详情页加「关闭」入口（POST /tabs/<id>/close）
-                    // 桌面会拒非遥控开/运行中的 tab，错误码按契约表展示
-                    if (isProxyMode && state.tabEntry?.remoteOpened == true) {
-                        IconButton(
-                            onClick = {
-                                viewModel.closeRemoteTab { success ->
-                                    if (success) {
-                                        Toast.makeText(context, "已关闭桌面标签页", Toast.LENGTH_SHORT).show()
-                                        onNewChat() // 关闭后返回列表（复用 onNewChat 导航回列表）
-                                    }
-                                }
-                            },
-                            enabled = !state.remoteClosing && !state.running,
-                        ) {
-                            if (state.remoteClosing) {
-                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            } else {
-                                Text("✕", style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                    }
-                    // 右上角「新建对话」（对标 rikkahub New Message）：进入空白新会话草稿
-                    if (session != null && !state.newSessionBusy) {
-                        IconButton(
-                            onClick = { viewModel.newSession { onNewChat() } },
-                            enabled = !state.running,
-                        ) {
-                            Text("💬＋", style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                    // 右上角「派生会话」（任务 540）：从当前会话复制出子会话并切换过去，
-                    // 源会话保留可随时从列表切回。仅当 serve 能力宣告含 child-session
-                    // （experimental_gc_child_session 开）才出现——老 serve/开关关零入口。
-                    if (session != null && state.childSessionAvailable && !state.spawnChildBusy) {
-                        IconButton(
-                            onClick = {
-                                viewModel.spawnChildSession { created ->
-                                    if (created != null) {
-                                        Toast.makeText(context, "子会话已派生", Toast.LENGTH_SHORT).show()
-                                        onOpenSession(created)
-                                    } else {
-                                        Toast.makeText(context, "子会话已创建，可从会话列表进入", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            enabled = !state.running,
-                        ) {
-                            Text("🌱", style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                    // 右上角「查看用户输入」：切换用户输入预览（搜索/跳转，对标 rikkahub Chat Options）
-                    val hasUserMessages = state.messages.any { it.role == Role.USER }
-                    if (hasUserMessages) {
-                        IconButton(onClick = { previewMode = !previewMode }) {
-                            Icon(
-                                if (previewMode) Icons.Filled.Close else Icons.Filled.List,
-                                contentDescription = if (previewMode) "退出预览" else "查看用户输入",
-                            )
-                        }
-                    }
-                    // 导出对话（md/json，SAF 写文件）；按 A1 能力字典 gate
-                    val canExport = profile.let { p ->
-                        runCatching { AgentAdapterFactory.create(p).supports(Feature.EXPORT) }.getOrDefault(false)
-                    }
-                    if (canExport && state.messages.isNotEmpty()) {
-                        var exportMenuOpen by remember { mutableStateOf(false) }
-                        // 分格式 launcher：正确 mime 避免 DocumentsUI 追加 .txt 后缀
-                        fun writeExport(uri: android.net.Uri, content: String) {
-                            runCatching {
-                                context.contentResolver.openOutputStream(uri)?.use { out ->
-                                    out.write(content.toByteArray(Charsets.UTF_8))
-                                } ?: throw IllegalStateException("无法打开输出流")
-                            }.onSuccess {
-                                Toast.makeText(context, "已导出", Toast.LENGTH_SHORT).show()
-                            }.onFailure { e ->
-                                Toast.makeText(context, "导出失败：${e.message}", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                        val mdLauncher = rememberLauncherForActivityResult(
-                            ActivityResultContracts.CreateDocument("text/markdown"),
-                        ) { uri -> uri?.let { writeExport(it, SessionExporter.toMarkdown(session, state.messages)) } }
-                        val jsonLauncher = rememberLauncherForActivityResult(
-                            ActivityResultContracts.CreateDocument("application/json"),
-                        ) { uri -> uri?.let { writeExport(it, SessionExporter.toJson(session, state.messages)) } }
-                        Box {
-                            IconButton(onClick = { exportMenuOpen = true }) {
-                                Icon(
-                                    Icons.Filled.MoreVert,
-                                    contentDescription = "更多",
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = exportMenuOpen,
-                                onDismissRequest = { exportMenuOpen = false },
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("导出 Markdown") },
-                                    onClick = {
-                                        exportMenuOpen = false
-                                        mdLauncher.launch("${session?.title?.take(24) ?: "会话"}.md")
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("导出 JSON") },
-                                    onClick = {
-                                        exportMenuOpen = false
-                                        jsonLauncher.launch("${session?.title?.take(24) ?: "会话"}.json")
-                                    },
-                                )
-                            }
-                        }
-                    }
-                },
-            )
-        },
+        topBar = { null }, // tl2335：合并双顶栏——标题与设备/项目信息由 MainScreen 主顶栏承载
         bottomBar = {
             Column {
                 // T7 上下文用量条（used/window token，进度条 + 颜色随占比）
@@ -553,7 +410,7 @@ fun SessionDetailScreen(
                             // 建议文本来自本地规则，不在输入框里；被拦下时把它放进输入框，
                             // 这样用户能看到是什么被拦了、原因提示也对得上（而不是一条没有来源的报错）
                             if (!viewModel.send(s)) {
-                                input = state.restoreInput ?: s
+                                setInput(state.restoreInput ?: s)
                             }
                         },
                     )
@@ -588,7 +445,7 @@ fun SessionDetailScreen(
                     // 任务 36 Phase 0：GC 连上默认只读——本机未持有（空闲或
                     // 电脑端占用）时输入禁用，发送按钮显式「接管并发送」。
                     readOnly = readOnly,
-                    onInput = { input = it },
+                    onInput = { setInput(it) },
                     onSend = {
                         // 受理才清空输入框。被前置检查拦下时（图片上传中 / 未持有所有权），
                         // 文字留在原地——原来是无条件清空，拦截那几支的文字会被静默丢掉。
@@ -596,7 +453,7 @@ fun SessionDetailScreen(
                         if (readOnly) {
                             viewModel.takeoverThenSend(input)
                         } else if (viewModel.send(input)) {
-                            input = ""
+                            setInput("")
                         }
                     },
                     onStop = { viewModel.cancel() },
@@ -619,7 +476,7 @@ fun SessionDetailScreen(
                     },
                     voiceSlot = {
                         VoiceInputButton(
-                            onResult = { text -> input = if (input.isBlank()) text else "$input $text" },
+                            onResult = { text -> setInput(if (input.isBlank()) text else "$input $text") },
                             readOnly = readOnly,
                         )
                     },
@@ -638,6 +495,136 @@ fun SessionDetailScreen(
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
+            // tl2335：精简底部工具并保留接管入口——紧凑工具行（只读标识/交还/关闭tab/新建/派生/预览/导出）
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (readOnly) {
+                    Text(
+                        "🔒 只读",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 8.dp),
+                    )
+                } else if (heldByMe) {
+                    IconButton(
+                        onClick = { cardCollapsed = heldCardCollapsed(cardCollapsed, HeldCardEvent.ICON_TAPPED) },
+                        enabled = !state.releasingOwnership,
+                        modifier = Modifier.semantics { contentDescription = handbackIconDescription },
+                    ) {
+                        Box(
+                            Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (cardCollapsed) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.primary,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("📱", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+                if (isProxyMode && state.tabEntry?.remoteOpened == true) {
+                    IconButton(
+                        onClick = {
+                            viewModel.closeRemoteTab { success ->
+                                if (success) {
+                                    Toast.makeText(context, "已关闭桌面标签页", Toast.LENGTH_SHORT).show()
+                                    onNewChat()
+                                }
+                            }
+                        },
+                        enabled = !state.remoteClosing && !state.running,
+                    ) {
+                        if (state.remoteClosing) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text("✕", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+                if (session != null && !state.newSessionBusy) {
+                    IconButton(
+                        onClick = { viewModel.newSession { onNewChat() } },
+                        enabled = !state.running,
+                    ) {
+                        Text("💬＋", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                if (session != null && state.childSessionAvailable && !state.spawnChildBusy) {
+                    IconButton(
+                        onClick = {
+                            viewModel.spawnChildSession { created ->
+                                if (created != null) {
+                                    Toast.makeText(context, "子会话已派生", Toast.LENGTH_SHORT).show()
+                                    onOpenSession(created)
+                                } else {
+                                    Toast.makeText(context, "子会话已创建，可从会话列表进入", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        enabled = !state.running,
+                    ) {
+                        Text("🌱", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                val hasUserMessages = state.messages.any { it.role == Role.USER }
+                if (hasUserMessages) {
+                    IconButton(onClick = { previewMode = !previewMode }) {
+                        Icon(
+                            if (previewMode) Icons.Filled.Close else Icons.Filled.List,
+                            contentDescription = if (previewMode) "退出预览" else "查看用户输入",
+                        )
+                    }
+                }
+                val canExport = profile.let { p ->
+                    runCatching { AgentAdapterFactory.create(p).supports(Feature.EXPORT) }.getOrDefault(false)
+                }
+                if (canExport && state.messages.isNotEmpty()) {
+                    var exportMenuOpen by remember { mutableStateOf(false) }
+                    fun writeExport(uri: android.net.Uri, content: String) {
+                        runCatching {
+                            context.contentResolver.openOutputStream(uri)?.use { out ->
+                                out.write(content.toByteArray(Charsets.UTF_8))
+                            } ?: throw IllegalStateException("无法打开输出流")
+                        }.onSuccess {
+                            Toast.makeText(context, "已导出", Toast.LENGTH_SHORT).show()
+                        }.onFailure { e ->
+                            Toast.makeText(context, "导出失败：${e.message}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    val mdLauncher = rememberLauncherForActivityResult(
+                        ActivityResultContracts.CreateDocument("text/markdown"),
+                    ) { uri -> uri?.let { writeExport(it, SessionExporter.toMarkdown(session, state.messages)) } }
+                    val jsonLauncher = rememberLauncherForActivityResult(
+                        ActivityResultContracts.CreateDocument("application/json"),
+                    ) { uri -> uri?.let { writeExport(it, SessionExporter.toJson(session, state.messages)) } }
+                    Box {
+                        IconButton(onClick = { exportMenuOpen = true }) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "更多")
+                        }
+                        DropdownMenu(expanded = exportMenuOpen, onDismissRequest = { exportMenuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("导出 Markdown") },
+                                onClick = {
+                                    exportMenuOpen = false
+                                    mdLauncher.launch("${session?.title?.take(24) ?: "会话"}.md")
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("导出 JSON") },
+                                onClick = {
+                                    exportMenuOpen = false
+                                    jsonLauncher.launch("${session?.title?.take(24) ?: "会话"}.json")
+                                },
+                            )
+                        }
+                    }
+                }
+            }
             // 只在「电脑端正在使用」时显示这条说明（实时判断）。空闲会话不显示——
             // 页面中央已有「获取所有权」入口，两边重复；文案也不再写「显式点击/系统不会夺取」这类实现口吻。
             if (readOnly && session?.heldBy == HeldBy.OTHER && !state.acquiredHere) {
@@ -740,7 +727,12 @@ fun SessionDetailScreen(
                         }
                         state.pendingApproval?.let { approval ->
                             item(key = "approval") {
-                                ApprovalCard(approval, viewModel)
+                                ApprovalCard(
+                                    approval = approval,
+                                    viewModel = viewModel,
+                                    submitting = state.approvalSubmitting,
+                                    retryable = state.approvalRetryable,
+                                )
                             }
                         }
                     }
@@ -1764,9 +1756,10 @@ private val SENSITIVE_TOOLS = setOf(
     "memory_remember", "memory_forget", "plan", "sandbox_escape", "managed_config_write",
 )
 
-/** 审批卡片（紧凑版；Ask 与 YOLO 敏感工具都会触发） */
+/** 审批卡片（紧凑版；Ask 与 YOLO 敏感工具都会触发）。
+ *  tl2334：提交中原卡保留+按钮禁用；失败后原卡保留+允许重试（approvalRetryable）。 */
 @Composable
-private fun ApprovalCard(approval: ApprovalEventDto, viewModel: SessionDetailViewModel) {
+private fun ApprovalCard(approval: ApprovalEventDto, viewModel: SessionDetailViewModel, submitting: Boolean = false, retryable: Boolean = false) {
     val sensitive = approval.tool in SENSITIVE_TOOLS
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
@@ -1800,19 +1793,33 @@ private fun ApprovalCard(approval: ApprovalEventDto, viewModel: SessionDetailVie
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
+            if (retryable) {
+                Text(
+                    "上次提交未成功，这一步可能仍在等待你的决定",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
             Row(
                 Modifier.fillMaxWidth().padding(top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CompactApprovalButton("✕ 拒绝", ReasonixColors.err, haptic = HapticFeedbackType.LongPress) {
-                    viewModel.approve(approval, allow = false)
-                }
-                CompactApprovalButton("★ 总是", haptic = HapticFeedbackType.Confirm) {
-                    viewModel.approve(approval, allow = true, persist = true)
-                }
-                CompactApprovalButton("✓ 允许", MaterialTheme.colorScheme.primary, haptic = HapticFeedbackType.Confirm) {
-                    viewModel.approve(approval, allow = true)
+                if (submitting) {
+                    // tl2334：提交中原卡保留+按钮禁用（防重复点击）
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Text("提交中…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    CompactApprovalButton("✕ 拒绝", ReasonixColors.err, haptic = HapticFeedbackType.LongPress) {
+                        viewModel.approve(approval, allow = false)
+                    }
+                    CompactApprovalButton("★ 总是", haptic = HapticFeedbackType.Confirm) {
+                        viewModel.approve(approval, allow = true, persist = true)
+                    }
+                    CompactApprovalButton("✓ 允许", MaterialTheme.colorScheme.primary, haptic = HapticFeedbackType.Confirm) {
+                        viewModel.approve(approval, allow = true)
+                    }
                 }
             }
         }

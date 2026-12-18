@@ -75,29 +75,62 @@ class ReasonixAdapter(
         }
 
     override suspend fun loadSessionHistory(session: RemoteSession): List<RemoteMessage> {
+        // tl2329：走增量合并读取（合并前缀 + 增量，不覆盖旧消息）；NeedFullReload 时回读全量。
+        // 为兼容旧接口（直接返回完整列表）在此包一层。
+        val outcome = loadSessionHistoryMerged(session, existing = emptyList(), existingCursor = historyCursorStore.load(session.path))
+        val messages = when (outcome) {
+            is com.grandcouncil.remote.repository.HistoryLoadOutcome.Success -> outcome.messages
+            else -> parseHistoryBody(fetchHistoryRaw(session))
+        }
+        return messages.filter { it.role != "system" }.map { it.toRemoteMessage() }
+    }
+
+    /**
+     * tl2329：增量历史读取（合并语义）。
+     *
+     * @param existing 已展示的完整消息列表（前缀口径与游标一致）
+     * @param existingCursor 客户端持有游标（前缀校验用）
+     * @return [com.grandcouncil.remote.repository.HistoryLoadOutcome]（Success 含合并后完整列表 + 新游标；
+     *  NeedFullReload 表示前缀不符需回读全量；Failure 保留旧画面）
+     */
+    suspend fun loadSessionHistoryMerged(
+        session: RemoteSession,
+        existing: List<HistoryMessageDto>,
+        existingCursor: HistoryCursor?,
+    ): com.grandcouncil.remote.repository.HistoryLoadOutcome {
         // /history 返回「当前绑定会话」的历史——先 /resume 切换到目标会话
         // （会话被其他进程占用时 serve 返回 409，此处向上抛出由 UI 提示）
         api.resume(JsonObject(mapOf("path" to JsonPrimitive(session.path))))
-        // tl2163 增量：带 cursor 取增量（首拉无 cursor 走全量），响应头 X-History-Cursor
-        // 标识客户端持有的前缀。响应体二义（全量数组 / 增量 envelope）按 JSON 顶层形态解析。
-        val cached = historyCursorStore.load(session.path)
+        val cached = existingCursor ?: historyCursorStore.load(session.path)
         val resp = if (cached != null) {
             api.history(since = cached.count, prefix = cached.digest)
         } else {
             api.history()
         }
+        if (!resp.isSuccessful) {
+            return com.grandcouncil.remote.repository.HistoryLoadOutcome.Failure(
+                IllegalStateException("HTTP ${resp.code()}"),
+            )
+        }
         val raw = resp.body()?.string().orEmpty()
         val cursorHeader = resp.headers()["X-History-Cursor"]
-        // 解析：顶层是数组 → 全量；顶层是对象 → 增量 envelope（{head,reset,cursor,messages}）
-        val messages: List<HistoryMessageDto> = parseHistoryBody(raw)
-        val list = messages
-            .filter { it.role != "system" }
-            .map { it.toRemoteMessage() }
-        // 更新 cursor（全量与 envelope 响应都带 cursor）
-        if (cursorHeader != null) {
-            historyCursorStore.save(session.path, parseCursor(cursorHeader))
+        val outcome = com.grandcouncil.remote.repository.HistoryLoader.apply(
+            raw = raw,
+            existingFull = existing,
+            cursor = cached,
+            responseCursorHeader = cursorHeader,
+        )
+        if (outcome is com.grandcouncil.remote.repository.HistoryLoadOutcome.Success && outcome.newCursor != null) {
+            historyCursorStore.save(session.path, outcome.newCursor)
         }
-        return list
+        return outcome
+    }
+
+    /** 拉一次历史原文（NeedFullReload 回读全量用） */
+    private suspend fun fetchHistoryRaw(session: RemoteSession): String {
+        historyCursorStore.save(session.path, null)
+        val resp = api.history()
+        return resp.body()?.string().orEmpty()
     }
 
     /**

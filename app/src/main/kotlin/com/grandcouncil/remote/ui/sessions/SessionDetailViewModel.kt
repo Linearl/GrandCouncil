@@ -17,6 +17,7 @@ import com.grandcouncil.remote.model.ToolCall
 import com.grandcouncil.remote.model.ToolCallStatus
 import com.grandcouncil.remote.repository.LeasePolicy
 import com.grandcouncil.remote.repository.SessionRepository
+import com.grandcouncil.remote.repository.toRemoteMessage
 import retrofit2.HttpException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -78,6 +79,8 @@ data class SessionDetailUiState(
     val contextWindow: Int? = null,
     /** T5 发送失败后待恢复的输入框文本（UI 消费后调 clearRestoreInput） */
     val restoreInput: String? = null,
+    /** tl2330：输入框草稿（按会话身份隔离，切换会话时各留各的；UI 读写 state.input） */
+    val input: String = "",
     /** 联网搜索意图注入开关（文档 §2.2） */
     val webSearchEnabled: Boolean = false,
     val webSearchPrompt: String = AppPreferences.DEFAULT_WEB_SEARCH_PROMPT,
@@ -111,6 +114,10 @@ data class SessionDetailUiState(
     val attachmentUploading: Boolean = false,
     /** 附件上传失败提示（UI 消费后清空） */
     val attachmentError: String? = null,
+    /** tl2334：审批请求提交中（原卡保留、按钮禁用防重复点击） */
+    val approvalSubmitting: Boolean = false,
+    /** tl2334：审批请求失败后允许重试（原卡保留 + retryable=true） */
+    val approvalRetryable: Boolean = false,
 
     // ---- tl2222 代理模式专属字段 ----
 
@@ -174,6 +181,27 @@ class SessionDetailViewModel(
     /** 在飞 SSE 事件流协程（tl2340 断开重连时 cancel） */
     private var sseJob: kotlinx.coroutines.Job? = null
 
+    // ---- tl2329 历史增量合并状态（前缀口径与游标一致，含 system 消息） ----
+
+    /** 已展示的完整历史前缀（HistoryMessageDto，含 system；供增量合并校验用） */
+    private var historyPrefix: List<com.grandcouncil.remote.api.dto.HistoryMessageDto> = emptyList()
+
+    /** 客户端持有游标（count=前缀条数，digest=前缀哈希） */
+    private var historyCursor: com.grandcouncil.remote.agent.HistoryCursor? = null
+
+    /** tl2329：历史请求代次（丢弃旧请求晚到的响应；双首载去重） */
+    private var loadGeneration = 0
+    private var loadingInFlight = false
+
+    // ---- tl2330：输入草稿按会话身份隔离 ----
+
+    /** 稳定会话身份键（连接标识+项目作用域+会话标识；未创建草稿独立区分） */
+    private val draftKey: String = ChatDraftStore.keyFor(
+        profile = initialProfile,
+        session = session,
+        draftTag = initialProfile.projectId?.takeIf { it.isNotBlank() } ?: "draft",
+    )
+
     private val _uiState = MutableStateFlow(SessionDetailUiState())
     val uiState: StateFlow<SessionDetailUiState> = _uiState.asStateFlow()
 
@@ -208,8 +236,43 @@ class SessionDetailViewModel(
             val caps = repository.capabilities(profile).getOrNull().orEmpty()
             _uiState.value = _uiState.value.copy(childSessionAvailable = caps.contains("child-session"))
         }
+        // tl2330：恢复本会话草稿（输入文字 + 附件状态，按 draftKey 隔离）
+        restoreDraft()
         load()
         startEventStream(profile.desktopProxyMode)
+    }
+
+    /** tl2330：从草稿存储恢复本会话输入（切换会话时各留各的，互不串） */
+    private fun restoreDraft() {
+        val draft = ChatDraftStore.load(draftKey)
+        _uiState.value = _uiState.value.copy(
+            input = draft.text,
+            attachmentRef = draft.attachmentRef,
+            attachmentUploading = draft.attachmentUploading,
+        )
+    }
+
+    /** tl2330：输入框文字变更（写入本会话草稿，隔离存储） */
+    fun setInput(text: String) {
+        _uiState.value = _uiState.value.copy(input = text)
+        val draft = ChatDraftStore.load(draftKey).copy(text = text)
+        ChatDraftStore.save(draftKey, draft)
+    }
+
+    /** tl2330：附件状态变更同步草稿（隔离存储） */
+    private fun syncDraftAttachment() {
+        val cur = _uiState.value
+        val draft = ChatDraftStore.load(draftKey).copy(
+            attachmentRef = cur.attachmentRef,
+            attachmentUploading = cur.attachmentUploading,
+        )
+        ChatDraftStore.save(draftKey, draft)
+    }
+
+    /** tl2330：发送成功后消费草稿（正文与附件已发出，清空本会话草稿） */
+    private fun consumeDraft() {
+        ChatDraftStore.clear(draftKey)
+        _uiState.value = _uiState.value.copy(input = "", attachmentRef = null, attachmentUploading = false)
     }
 
     /**
@@ -223,6 +286,9 @@ class SessionDetailViewModel(
     }
 
     fun load() {
+        // tl2329：双首载去重——init{} 与 SessionDetailScreen LaunchedEffect 各触发一次 load()，
+        // 有效进入只应触发一组恢复和读取。若已有在飞读取且代次一致，跳过重复触发。
+        val gen = ++loadGeneration
         viewModelScope.launch {
             // 保留能力探测结果（任务 540）：load 全量重置不能抹掉入口显隐判定
             // 保留「本页内的持有状态」（acquiredHere / ownershipReleased）：接管成功后紧接着就会调 load()，
@@ -238,40 +304,17 @@ class SessionDetailViewModel(
                 tabEntry = _uiState.value.tabEntry,
                 activityStatus = _uiState.value.activityStatus,
                 inboxDisposition = _uiState.value.inboxDisposition,
+                approvalSubmitting = _uiState.value.approvalSubmitting,
+                approvalRetryable = _uiState.value.approvalRetryable,
             )
             if (session == null) {
                 // 草稿模式（新建会话）：无历史，直接就绪
                 _uiState.value = _uiState.value.copy(loading = false)
             } else if (_uiState.value.desktopProxyMode) {
                 // tl2222 代理模式：正文走 GET /p/<id>/history（tl2163 cursor 增量）
-                loadProxyHistory()
+                loadProxyHistory(gen)
             } else {
-            repository.loadHistory(profile, session).fold(
-                onSuccess = { messages ->
-                    // 历史消息无稳定 id（content.hashCode 会重复）——index 化保证 LazyColumn key 唯一
-                    // 20261214 渲染倒序修复：rx /history 实测为时间正序（首条=系统提示，
-                    // 1040 条会话取证），此前 .reversed() 把正序翻成倒序（最新消息渲染在最上）——
-                    // 保序渲染，老在上新在下；后续 streaming 事件本就 append 到末尾，形态一致
-                    val unique = messages.mapIndexed { i, m ->
-                        m.copy(id = "h-$i-${m.id}")
-                    }
-                    _uiState.value = _uiState.value.copy(
-                        loading = false,
-                        messages = unique,
-                    )
-                },
-                onFailure = { e ->
-                    val msg = e.message ?: "加载失败"
-                    // O1 降级：serve 无 release/takeover 端点，409 只能提示用户先在占用方释放
-                    val friendly = if (msg.contains("409")) {
-                        "该会话正被桌面版等其他进程使用（只读保护）。\n请先在占用它的设备/窗口关闭该会话，再回来重试。"
-                    } else msg
-                    _uiState.value = _uiState.value.copy(
-                        loading = false,
-                        error = friendly,
-                    )
-                },
-            )
+            loadDirectHistory(gen)
             // 读取当前审批模式（服务端为准）
             repository.getStatus(profile).onSuccess { status ->
                 _uiState.value = _uiState.value.copy(
@@ -289,32 +332,132 @@ class SessionDetailViewModel(
     }
 
     /**
+     * tl2329：直连模式增量历史读取（合并语义，增量追加到既有前缀，不覆盖旧消息）。
+     * 与 [loadProxyHistory] 同一套合并逻辑（任务书要求「复用同一套解析与合并逻辑」）。
+     */
+    private suspend fun loadDirectHistory(gen: Int) {
+        val s = session ?: return
+        repository.loadHistoryMerged(profile, s, historyPrefix, historyCursor).let { outcome ->
+            applyHistoryOutcome(outcome, gen, onRetry = { loadDirectHistory(++loadGeneration) })
+        }
+    }
+
+    /**
+     * tl2329：把 HistoryMessageDto 前缀转成屏幕消息列表（展示过滤 + index 化保证 LazyColumn key 唯一）。
+     * 顺序保序（老在上新在下）；content.hashCode 会重复故 index 化。
+     */
+    private fun toUniqueRemoteMessages(dtos: List<com.grandcouncil.remote.api.dto.HistoryMessageDto>): List<RemoteMessage> {
+        return dtos
+            .filter { it.role != "system" }
+            .map { it.toRemoteMessage() }
+            .mapIndexed { i, m -> m.copy(id = "h-$i-${m.id}") }
+    }
+
+    /**
+     * tl2329：把一次历史读取结果应用到屏幕。
+     * - Success：合并后的完整前缀 → 替换 messages（index 化保证 LazyColumn key 唯一）
+     * - NeedFullReload：前缀不符 → 回读全量（仅该次走全量，记录流量代价）
+     * - Failure：保留旧画面并显示可重试错误（503/损坏 JSON 不得渲染成「没有消息」）
+     */
+    private suspend fun applyHistoryOutcome(
+        outcome: com.grandcouncil.remote.repository.HistoryLoadOutcome,
+        gen: Int = loadGeneration,
+        onRetry: suspend () -> Unit,
+    ) {
+        // tl2329：丢弃旧请求晚到的响应（代次已推进则本次结果作废，不覆盖新画面）
+        if (gen != loadGeneration) return
+        when (outcome) {
+            is com.grandcouncil.remote.repository.HistoryLoadOutcome.Success -> {
+                historyPrefix = outcome.messages
+                historyCursor = outcome.newCursor
+                _uiState.value = _uiState.value.copy(
+                    loading = false,
+                    messages = toUniqueRemoteMessages(outcome.messages),
+                    error = null,
+                )
+            }
+            com.grandcouncil.remote.repository.HistoryLoadOutcome.NeedFullReload -> {
+                // 前缀不符：本次走全量重读（仅该次，记录流量代价）——清游标后重试一次
+                historyPrefix = emptyList()
+                historyCursor = null
+                onRetry()
+            }
+            is com.grandcouncil.remote.repository.HistoryLoadOutcome.Failure -> {
+                val msg = outcome.error.message ?: "加载失败"
+                val friendly = if (msg.contains("409")) {
+                    "该会话正被桌面版等其他进程使用（只读保护）。\n请先在占用它的设备/窗口关闭该会话，再回来重试。"
+                } else msg
+                // 保留旧画面（不覆盖），只显示可重试错误
+                _uiState.value = _uiState.value.copy(
+                    loading = false,
+                    error = friendly,
+                )
+            }
+        }
+    }
+
+    /**
      * tl2222 代理模式：加载正文（GET /p/<id>/history，tl2163 cursor 增量）。
      * 首读可能触发项目 serve 冷启动（~9-28s），失败展示 503 摘要。
      *
      * 前置：先 POST /resume 绑定目标会话——虚拟项目（global）的 history 只返回「当前绑定
      * 会话」，不先绑定就一直加载不出来（tl2222 根因）。resume 失败即止，不读 history。
      */
-    private suspend fun loadProxyHistory() {
+    private suspend fun loadProxyHistory(gen: Int) {
         val s = session ?: return
         val projectId = profile.projectId?.takeIf { it.isNotBlank() } ?: "global" // 取连接作用域的 projectId（path 提取会错拿 sessions）
         repository.resumeSession(profile, projectId, s.path).fold(
             onSuccess = {
-                repository.loadProjectHistory(profile, projectId, s.id).fold(
-                    onSuccess = { messages ->
-                        val unique = messages.mapIndexed { i, m -> m.copy(id = "h-$i-${m.id}") }
-                        _uiState.value = _uiState.value.copy(
-                            loading = false,
-                            messages = unique,
-                        )
-                        // 加载 tab 元数据（activityStatus/remoteOpened 等）
-                        loadTabEntry()
-                    },
-                    onFailure = { e -> _uiState.value = _uiState.value.copy(loading = false, error = proxyHistoryError(e)) },
-                )
+                val outcome = repository.loadProjectHistoryMerged(profile, projectId, s.id, historyPrefix, historyCursor)
+                applyHistoryOutcomeProxy(outcome, projectId, gen)
             },
-            onFailure = { e -> _uiState.value = _uiState.value.copy(loading = false, error = proxyHistoryError(e)) },
+            onFailure = { e ->
+                if (gen == loadGeneration) _uiState.value = _uiState.value.copy(loading = false, error = proxyHistoryError(e))
+            },
         )
+    }
+
+    /** tl2329 代理模式：应用历史读取结果（与 [applyHistoryOutcome] 同构，失败文案用 proxyHistoryError） */
+    private suspend fun applyHistoryOutcomeProxy(
+        outcome: com.grandcouncil.remote.repository.HistoryLoadOutcome,
+        projectId: String,
+        gen: Int = loadGeneration,
+    ) {
+        if (gen != loadGeneration) return
+        when (outcome) {
+            is com.grandcouncil.remote.repository.HistoryLoadOutcome.Success -> {
+                historyPrefix = outcome.messages
+                historyCursor = outcome.newCursor
+                _uiState.value = _uiState.value.copy(
+                    loading = false,
+                    messages = toUniqueRemoteMessages(outcome.messages),
+                    error = null,
+                )
+                // 加载 tab 元数据（activityStatus/remoteOpened 等）
+                loadTabEntry()
+            }
+            com.grandcouncil.remote.repository.HistoryLoadOutcome.NeedFullReload -> {
+                historyPrefix = emptyList()
+                historyCursor = null
+                val s = session ?: return
+                val outcome2 = repository.loadProjectHistoryMerged(profile, projectId, s.id, emptyList(), null)
+                if (outcome2 is com.grandcouncil.remote.repository.HistoryLoadOutcome.Success) {
+                    historyPrefix = outcome2.messages
+                    historyCursor = outcome2.newCursor
+                    _uiState.value = _uiState.value.copy(
+                        loading = false,
+                        messages = toUniqueRemoteMessages(outcome2.messages),
+                        error = null,
+                    )
+                } else {
+                    _uiState.value = _uiState.value.copy(loading = false, error = "对话没有加载出来，请点「重试」")
+                }
+                loadTabEntry()
+            }
+            is com.grandcouncil.remote.repository.HistoryLoadOutcome.Failure -> {
+                _uiState.value = _uiState.value.copy(loading = false, error = proxyHistoryError(outcome.error))
+            }
+        }
     }
 
     /** tl2222 代理模式：正文/绑定失败的用户可读文案（不透出内部状态码与异常原文） */
@@ -667,67 +810,29 @@ class SessionDetailViewModel(
             var reconnectAttempt = 0
             while (true) {
                 try {
-                    sseClient.events(SseClient.tabsEventsUrl(profile)).collect { event ->
+                    sseClient.tabEvents(SseClient.tabsEventsUrl(profile)).collect { envelope ->
                         reconnectAttempt = 0
-                        // 任何事件到达 → 清除排队提示
-                        if (_uiState.value.queued) {
-                            _uiState.value = _uiState.value.copy(queued = false)
-                        }
-                        // 代理模式 SSE 事件解析（ServeEventDto 形态兼容：kind 字段复用）
-                        when (event.kind) {
-                            ServeEventKind.TURN_STARTED -> {
-                                _uiState.value = _uiState.value.copy(
-                                    running = true,
-                                    streaming = StreamingMessage(),
-                                    statusText = "开始处理…",
-                                    pendingApproval = null,
-                                    activityStatus = "streaming",
-                                )
-                            }
-                            ServeEventKind.REASONING -> {
-                                val s = _uiState.value.streaming ?: return@collect
-                                _uiState.value = _uiState.value.copy(streaming = s.copy(reasoning = s.reasoning + event.text))
-                            }
-                            ServeEventKind.TEXT -> {
-                                val s = _uiState.value.streaming ?: return@collect
-                                _uiState.value = _uiState.value.copy(streaming = s.copy(text = s.text + event.text))
-                            }
-                            ServeEventKind.MESSAGE -> finalizeStreaming()
-                            ServeEventKind.TOOL_DISPATCH -> {
-                                val tool = event.tool ?: return@collect
-                                val s = _uiState.value.streaming ?: return@collect
-                                _uiState.value = _uiState.value.copy(
-                                    streaming = s.copy(tools = s.tools + ChatTool(id = tool.id, name = tool.name, args = tool.args)),
-                                    statusText = "运行 ${tool.name}…",
-                                )
-                            }
-                            ServeEventKind.TOOL_RESULT -> {
-                                val tool = event.tool ?: return@collect
-                                val s = _uiState.value.streaming ?: return@collect
-                                _uiState.value = _uiState.value.copy(
-                                    streaming = s.copy(
-                                        tools = s.tools.map {
-                                            if (it.id == tool.id) it.copy(output = tool.output, error = tool.err, durationMs = tool.durationMs) else it
-                                        },
-                                    ),
-                                )
-                            }
-                            ServeEventKind.TURN_DONE -> {
-                                finalizeStreaming()
-                                _uiState.value = _uiState.value.copy(
-                                    running = false,
-                                    statusText = if (event.err != null) "回合失败：${event.err}" else "完成",
-                                    activityStatus = "",
-                                )
-                            }
-                            ServeEventKind.PHASE -> {
-                                if (event.text.isNotEmpty()) {
-                                    _uiState.value = _uiState.value.copy(statusText = event.text)
+                        when (envelope.type) {
+                            // tab_event：按 frame.tabId 分发到目标标签（只有目标事件能改本页状态）
+                            com.grandcouncil.remote.api.dto.TabEventEnvelopeDto.TYPE_TAB_EVENT -> {
+                                val frame = envelope.frame
+                                if (frame != null && isCurrentTab(frame.tabId)) {
+                                    // 目标标签的事件才清排队提示、改正文
+                                    if (_uiState.value.queued) {
+                                        _uiState.value = _uiState.value.copy(queued = false)
+                                    }
+                                    applyTabFrame(frame)
                                 }
+                                // 非本标签帧：静默忽略（B 的事件不得清掉 A 的排队提示，验收①）
                             }
-                            // gap 帧：消费过慢丢帧，必须重置（重新拉正文 + 重新拉 tab 列表）
-                            "gap" -> {
-                                load()
+                            // runtime_event：列表刷新信号交给现有列表数据源（tl2332），不改正文
+                            com.grandcouncil.remote.api.dto.TabEventEnvelopeDto.TYPE_RUNTIME_EVENT -> {
+                                // tab:meta / runtime-state:changed 等：仅刷新本 tab 元数据
+                                loadTabEntryQuiet()
+                            }
+                            // gap：消费过慢丢帧，必须重新核对（tl2329 历史读取 + 标签状态）
+                            com.grandcouncil.remote.api.dto.TabEventEnvelopeDto.TYPE_GAP -> {
+                                reloadAfterGap()
                             }
                         }
                     }
@@ -741,9 +846,98 @@ class SessionDetailViewModel(
                         statusText = "事件流断开，${wait / 1000}s 后重连（第 $reconnectAttempt 次）…",
                     )
                     delay(wait)
+                    // tl2331 丢帧与重连后恢复：重连成功后用历史读取+标签状态重新核对
+                    reloadAfterGap()
                 }
             }
         }
+    }
+
+    /** tl2331：frame.tabId 是否本会话标签（连接/项目/会话匹配按 tl2330，避免同名标签误关联） */
+    private fun isCurrentTab(tabId: String): Boolean {
+        if (tabId.isBlank()) return false
+        val tab = _uiState.value.tabEntry ?: return false
+        return tab.tabId == tabId
+    }
+
+    /** tl2331：应用目标标签的 wire 帧（正文/排队提示/审批/停止状态） */
+    private fun applyTabFrame(frame: com.grandcouncil.remote.api.dto.TabWireFrameDto) {
+        when (frame.kind) {
+            ServeEventKind.TURN_STARTED -> {
+                _uiState.value = _uiState.value.copy(
+                    running = true,
+                    streaming = StreamingMessage(),
+                    statusText = "开始处理…",
+                    pendingApproval = null,
+                    activityStatus = "streaming",
+                )
+            }
+            ServeEventKind.REASONING -> {
+                val s = _uiState.value.streaming ?: return
+                _uiState.value = _uiState.value.copy(streaming = s.copy(reasoning = s.reasoning + frame.text))
+            }
+            ServeEventKind.TEXT -> {
+                val s = _uiState.value.streaming ?: return
+                _uiState.value = _uiState.value.copy(streaming = s.copy(text = s.text + frame.text))
+            }
+            ServeEventKind.MESSAGE -> finalizeStreaming()
+            ServeEventKind.TOOL_DISPATCH -> {
+                val tool = frame.tool ?: return
+                val s = _uiState.value.streaming ?: return
+                _uiState.value = _uiState.value.copy(
+                    streaming = s.copy(tools = s.tools + ChatTool(id = tool.id, name = tool.name, args = tool.args)),
+                    statusText = "运行 ${tool.name}…",
+                )
+            }
+            ServeEventKind.TOOL_RESULT -> {
+                val tool = frame.tool ?: return
+                val s = _uiState.value.streaming ?: return
+                _uiState.value = _uiState.value.copy(
+                    streaming = s.copy(
+                        tools = s.tools.map {
+                            if (it.id == tool.id) it.copy(output = tool.output, error = tool.err, durationMs = tool.durationMs) else it
+                        },
+                    ),
+                )
+            }
+            ServeEventKind.APPROVAL_REQUEST -> {
+                frame.approval?.let { approval ->
+                    _uiState.value = _uiState.value.copy(
+                        pendingApproval = approval,
+                        statusText = "等待审批：${approval.tool}",
+                    )
+                }
+            }
+            ServeEventKind.TURN_DONE -> {
+                finalizeStreaming()
+                _uiState.value = _uiState.value.copy(
+                    running = false,
+                    statusText = if (frame.err != null) "回合失败：${frame.err}" else "完成",
+                    activityStatus = "",
+                )
+            }
+            ServeEventKind.PHASE -> {
+                if (frame.text.isNotEmpty()) {
+                    _uiState.value = _uiState.value.copy(statusText = frame.text)
+                }
+            }
+        }
+    }
+
+    /** tl2331：gap/重连后恢复——用 tl2329 历史读取 + 标签状态重新核对（复用已有重连策略，避免重复订阅/追加/无限刷新） */
+    private suspend fun reloadAfterGap() {
+        val gen = ++loadGeneration
+        if (_uiState.value.desktopProxyMode) {
+            loadProxyHistory(gen)
+        } else {
+            loadDirectHistory(gen)
+        }
+        loadTabEntryQuiet()
+    }
+
+    /** tl2331：静默刷新 tab 元数据（失败不影响正文，不刷错误） */
+    private suspend fun loadTabEntryQuiet() {
+        runCatching { loadTabEntry() }
     }
 
     /**
@@ -754,13 +948,28 @@ class SessionDetailViewModel(
      */
     fun sendProxy(text: String): Boolean {
         val raw = text.trim()
-        if (raw.isEmpty()) return false
+        val st = _uiState.value
+        // tl2333：前置检查——上传中禁止丢弃附件只发文字；空文本且无附件静默拦截
+        when (val pre = proxySendPreflight(raw, st.attachmentUploading, st.attachmentRef)) {
+            is SendPreflight.Allowed -> Unit
+            is SendPreflight.Blocked -> {
+                if (!pre.silent) {
+                    _uiState.value = _uiState.value.copy(
+                        actionNotice = pre.reason,
+                        restoreInput = if (pre.keepInput) raw else null,
+                    )
+                }
+                return false
+            }
+        }
         val s = session ?: return false
         val projectId = profile.projectId?.takeIf { it.isNotBlank() } ?: "global" // 取连接作用域的 projectId（path 提取会错拿 sessions）
+        // tl2333：wire 输入（附件 @ref 前缀 + 文本）
+        val wire = proxyWireInput(raw, st.attachmentRef)
         val userMsg = RemoteMessage(
             id = "user-${System.currentTimeMillis()}",
             role = Role.USER,
-            content = raw,
+            content = wire,
             timestamp = System.currentTimeMillis(),
         )
         _uiState.value = _uiState.value.copy(
@@ -768,7 +977,7 @@ class SessionDetailViewModel(
             error = null,
         )
         viewModelScope.launch {
-            repository.injectInboxItem(profile, projectId, s.id, raw).fold(
+            repository.injectInboxItem(profile, projectId, s.id, wire).fold(
                 onSuccess = { receipt ->
                     // disposition 驱动状态条
                     val dispositionText = when (receipt.disposition) {
@@ -781,7 +990,9 @@ class SessionDetailViewModel(
                         running = true,
                         inboxDisposition = receipt.disposition,
                         statusText = dispositionText,
+                        attachmentRef = null, // tl2333：附件已随消息发出，清空
                     )
+                    consumeDraft() // tl2330：发送成功消费草稿（正文+附件已发出）
                 },
                 onFailure = { e ->
                     // 失败移除乐观消息，恢复输入框文本
@@ -888,6 +1099,7 @@ class SessionDetailViewModel(
     fun attachImage(base64Data: String, mime: String) {
         if (_uiState.value.attachmentUploading) return
         _uiState.value = _uiState.value.copy(attachmentUploading = true, attachmentError = null)
+        syncDraftAttachment()
         viewModelScope.launch {
             repository.uploadImage(profile, base64Data, mime).fold(
                 onSuccess = { ref ->
@@ -896,12 +1108,14 @@ class SessionDetailViewModel(
                         attachmentRef = ref,
                         statusText = "图片已就绪，随下条消息发送",
                     )
+                    syncDraftAttachment() // tl2330：附件状态隔离存储
                 },
                 onFailure = { e ->
                     _uiState.value = _uiState.value.copy(
                         attachmentUploading = false,
                         attachmentError = "图片上传失败：${e.message ?: "网络错误"}",
                     )
+                    syncDraftAttachment()
                 },
             )
         }
@@ -998,6 +1212,7 @@ class SessionDetailViewModel(
             )
             _uiState.value = outcome.state
             if (outcome.accepted) {
+                consumeDraft() // tl2330：发送成功消费草稿（正文+附件已发出）
                 // 排队提示（§1.3）：4s 内无任何 SSE 事件 → 显示「排队中（服务正忙）…」
                 viewModelScope.launch {
                     kotlinx.coroutines.delay(4000)
@@ -1133,10 +1348,20 @@ class SessionDetailViewModel(
         }
     }
 
-    /** 审批回复（allow/session/persist 语义对应 serve /approve） */
+    /**
+     * 审批回复（allow/session/persist 语义对应 serve /approve）。
+     *
+     * tl2334：审批卡片保留到收到成功回执才移除——原先在发请求前就清 pendingApproval，
+     * 失败后卡片消失、用户无法判断决定是否生效、也无法重试。现在：
+     *  1. 请求发出后置 submitting 态（原卡保留、按钮禁用防重复点击）
+     *  2. 成功 → 清卡（权威回执确认终结）
+     *  3. 失败 → 恢复 pending 态 + retryable=true（原卡保留，允许重试）
+     *  4. 迟到的旧回执不能清掉新卡：核对 approval.id 匹配才应用结果
+     */
     fun approve(approval: ApprovalEventDto, allow: Boolean, sessionScope: Boolean = false, persist: Boolean = false) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(pendingApproval = null)
+            // tl2334：置 submitting 态（原卡保留、按钮禁用）
+            _uiState.value = _uiState.value.copy(approvalSubmitting = true, approvalRetryable = false)
             // 对 Result 直接做 fold（不要再用 runCatching 包一层——approve 返回的是 Result，失败不抛异常，
             // 包一层后失败会被吞掉：服务端没收到/拒绝时界面也当作已处理，审批卡片却已经消失了。
             // 用户点了「拒绝」却没拒成功，原先不会有任何提示。同机制的 submit() 见 sendOutcome。）
@@ -1149,9 +1374,21 @@ class SessionDetailViewModel(
                     if (persist) put("persist", JsonPrimitive(true))
                 },
             ).fold(
-                onSuccess = { },
+                onSuccess = {
+                    // tl2334：成功回执确认终结 → 清卡（核对 id 匹配才清，防迟到旧回执清新卡）
+                    if (_uiState.value.pendingApproval?.id == approval.id) {
+                        _uiState.value = _uiState.value.copy(
+                            pendingApproval = null,
+                            approvalSubmitting = false,
+                            approvalRetryable = false,
+                        )
+                    }
+                },
                 onFailure = {
+                    // tl2334：失败保留原卡 + 允许重试（pending 态、retryable=true）
                     _uiState.value = _uiState.value.copy(
+                        approvalSubmitting = false,
+                        approvalRetryable = true,
                         actionNotice = if (allow) "允许没有提交成功，请重试" else "拒绝没有提交成功——这一步可能仍然在等待你的决定，请重试",
                     )
                 },

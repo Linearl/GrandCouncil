@@ -208,7 +208,7 @@ class SessionRepository {
         }
     }
 
-    /** 只读加载会话历史（内部切换 serve 当前会话） */
+    /** 只读加载会话历史（内部切换 serve 当前会话）——旧接口（完整列表），保留兼容 */
     suspend fun loadHistory(
         profile: ConnectionProfile,
         session: RemoteSession,
@@ -217,6 +217,25 @@ class SessionRepository {
             // 会话历史承载完整消息正文，慢速链路（节点小宝 2Mbps）下数据量最大，
             // 用专属 45s 覆盖首拉，避免 loading 卡住或误报超时。
             AgentAdapterFactory.create(profile.copy(timeoutMs = 45_000L)).loadSessionHistory(session)
+        }
+    }
+
+    /**
+     * tl2329：直连模式增量历史读取（合并语义，不覆盖旧消息）。
+     * 与 [loadProjectHistoryMerged] 同一套合并逻辑（任务书要求「复用同一套解析与合并逻辑」）。
+     * [existing]/[existingCursor] 为已展示前缀与游标（调用方传入）。
+     */
+    suspend fun loadHistoryMerged(
+        profile: ConnectionProfile,
+        session: RemoteSession,
+        existing: List<com.grandcouncil.remote.api.dto.HistoryMessageDto>,
+        existingCursor: com.grandcouncil.remote.agent.HistoryCursor?,
+    ): HistoryLoadOutcome = withContext(Dispatchers.IO) {
+        val adapter = AgentAdapterFactory.create(profile.copy(timeoutMs = 45_000L))
+        if (adapter is com.grandcouncil.remote.agent.ReasonixAdapter) {
+            adapter.loadSessionHistoryMerged(session, existing, existingCursor)
+        } else {
+            HistoryLoadOutcome.Failure(IllegalStateException("该 agent 不支持增量历史"))
         }
     }
 
@@ -520,6 +539,42 @@ class SessionRepository {
         }
     }
 
+    /**
+     * tl2329：代理模式增量历史读取（合并语义，不覆盖旧消息）。
+     * 与 [loadHistoryMerged] 同一套合并逻辑（任务书要求「复用同一套解析与合并逻辑」）。
+     * [existing]/[existingCursor] 为已展示前缀与游标（调用方传入）。
+     */
+    suspend fun loadProjectHistoryMerged(
+        profile: ConnectionProfile,
+        projectId: String,
+        sessionName: String?,
+        existing: List<com.grandcouncil.remote.api.dto.HistoryMessageDto>,
+        existingCursor: com.grandcouncil.remote.agent.HistoryCursor?,
+    ): HistoryLoadOutcome = withContext(Dispatchers.IO) {
+        val api = HttpClientFactory.createApi(profile.copy(projectId = projectId, timeoutMs = 45_000L))
+        val cached = existingCursor ?: sessionName?.let { HistoryCursorStore.load(it) }
+        val resp = if (cached != null && sessionName != null) {
+            api.projectHistory(sessionName, since = cached.count, prefix = cached.digest)
+        } else {
+            api.projectHistory(sessionName)
+        }
+        if (!resp.isSuccessful) {
+            return@withContext HistoryLoadOutcome.Failure(IllegalStateException("HTTP ${resp.code()}"))
+        }
+        val raw = resp.body()?.string().orEmpty()
+        val cursorHeader = resp.headers()["X-History-Cursor"]
+        val outcome = HistoryLoader.apply(
+            raw = raw,
+            existingFull = existing,
+            cursor = cached,
+            responseCursorHeader = cursorHeader,
+        )
+        if (outcome is HistoryLoadOutcome.Success && outcome.newCursor != null && sessionName != null) {
+            HistoryCursorStore.save(sessionName, outcome.newCursor)
+        }
+        outcome
+    }
+
     /** 解析 /history 响应体：顶层数组（全量）或 envelope 对象（增量）。与 ReasonixAdapter 同款。 */
     private fun parseHistoryResponseBody(raw: String): List<com.grandcouncil.remote.api.dto.HistoryMessageDto> {
         if (raw.isBlank()) return emptyList()
@@ -549,18 +604,4 @@ class SessionRepository {
     }
 }
 
-private fun com.grandcouncil.remote.api.dto.HistoryMessageDto.toRemoteMessage(): RemoteMessage = RemoteMessage(
-    id = toolCallId?.takeIf { it.isNotBlank() } ?: "msg-${content.hashCode()}",
-    role = when (role) {
-        "user" -> Role.USER
-        "assistant" -> Role.ASSISTANT
-        "tool" -> Role.TOOL
-        "notice" -> Role.NOTICE
-        else -> Role.NOTICE
-    },
-    content = content,
-    reasoning = reasoning,
-    toolCalls = toolCalls?.map {
-        com.grandcouncil.remote.model.ToolCall(id = it.id, name = it.name, arguments = it.arguments)
-    } ?: emptyList(),
-)
+// tl2329：HistoryMessageDto.toRemoteMessage 已统一到 HistoryLoader.kt（直连/代理共用），此处不再重复定义。
