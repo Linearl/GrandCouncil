@@ -27,11 +27,12 @@ import com.grandcouncil.remote.model.ToolCall
  */
 object HistoryMerge {
 
+    private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
     /** 解析 /history 响应体（顶层数组=全量；顶层对象=增量 envelope）。与旧 parseHistoryBody 同口径。 */
     fun parseMessages(raw: String): List<HistoryMessageDto> {
         if (raw.isBlank()) return emptyList()
         return try {
-            val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
             val element = json.parseToJsonElement(raw)
             when (element) {
                 is kotlinx.serialization.json.JsonArray ->
@@ -54,23 +55,21 @@ object HistoryMerge {
     fun isDeltaEnvelope(raw: String): Boolean {
         if (raw.isBlank()) return false
         return try {
-            val element = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-                .parseToJsonElement(raw)
+            val element = json.parseToJsonElement(raw)
             element is kotlinx.serialization.json.JsonObject
         } catch (e: Exception) {
             false
         }
     }
 
-    /** 解析 envelope 的 head/cursor 字段（全量数组时返回 null）。 */
-    fun envelopeInfo(raw: String): Pair<Int, String>? {
+    /** 解析 envelope 的 head/cursor/reset 字段（全量数组时返回 null）。 */
+    fun envelopeInfo(raw: String): Triple<Int, String, Boolean>? {
         if (raw.isBlank()) return null
         return try {
-            val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
             val element = json.parseToJsonElement(raw)
             if (element is kotlinx.serialization.json.JsonObject) {
                 val envelope = json.decodeFromJsonElement(HistoryDeltaEnvelopeDto.serializer(), element)
-                envelope.head to envelope.cursor
+                Triple(envelope.head, envelope.cursor, envelope.reset)
             } else null
         } catch (e: Exception) {
             null
@@ -101,6 +100,13 @@ object HistoryMerge {
 
         val info = envelopeInfo(raw)
         val head = info?.first ?: 0
+        val isReset = info?.third == true
+
+        if (isReset) {
+            // reset=true：服务端失配回退全量，messages 即完整前缀 → 整体替换
+            return HistoryMergeResult.Full(messages, parseCursorOrNull(responseCursorHeader))
+        }
+
         // 前缀校验（任务书：缺前缀或身份不符须回读全量，前缀不可跨设备/项目/会话混用）
         val prefixMatches = cursor != null &&
             cursor.count == existing.size &&
