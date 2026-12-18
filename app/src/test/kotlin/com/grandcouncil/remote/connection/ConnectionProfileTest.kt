@@ -218,4 +218,54 @@ class ConnectionProfileTest {
         val b = profile("http://a:1").copy(desktopProxyMode = false)
         assertEquals(a.identityKey(), b.identityKey()) // 身份键只看 URL，不看模式
     }
+
+    // ---- tl2327：网关根 base（根级端点 /tabs* 用，不带 /p/<projectId>/ 前缀）----
+
+    @Test
+    fun `normalizedRootBaseUrl——有 projectId 也不加 p 前缀`() {
+        val p = profile("http://10.0.2.2:18789").copy(projectId = "global")
+        assertEquals("http://10.0.2.2:18789/", p.normalizedRootBaseUrl())
+        // 对照：项目级 base 才加前缀
+        assertEquals("http://10.0.2.2:18789/p/global/", p.normalizedBaseUrl())
+    }
+
+    @Test
+    fun `normalizedRootBaseUrl——补 scheme 保尾斜杠`() {
+        assertEquals("https://abc-xyz.trycloudflare.com/", profile("abc-xyz.trycloudflare.com").normalizedRootBaseUrl())
+        assertEquals("http://10.0.2.2:18998/", profile("10.0.2.2:18998").normalizedRootBaseUrl())
+        assertEquals("http://a:1/", profile("http://a:1").normalizedRootBaseUrl())
+    }
+
+    @Test
+    fun `normalizedRootBaseUrl——带路径保留路径（只去项目前缀）`() {
+        // host.example.com 是 tunnel 域名形态 → 补 https（与 normalizedBaseUrl 同规则）
+        assertEquals("https://host.example.com/serve/", profile("host.example.com/serve").normalizedRootBaseUrl())
+    }
+
+    // ---- tl2338：装新包丢连接配置——导入合并语义（导入不整表覆盖现存连接）----
+
+    @Test
+    fun `导入与现存按身份键合并——同 serve 不重复新增`() {
+        val existing = profile("http://10.0.0.1:18789")
+        val imported = profile("http://10.0.0.1:18789/").copy(token = "new-token")
+        val merged = ConnectionProfile.mergeByIdentity(listOf(existing), imported)
+        assertEquals(1, merged.size)
+        assertEquals("new-token", merged.single().token)
+    }
+
+    @Test
+    fun `导入不同 serve——追加不覆盖现存`() {
+        val existing = profile("http://10.0.0.1:18789")
+        val imported = profile("http://10.0.0.2:18789")
+        val merged = ConnectionProfile.mergeByIdentity(listOf(existing), imported)
+        assertEquals(2, merged.size)
+    }
+
+    @Test
+    fun `导入空列表——现存连接不动`() {
+        val existing = listOf(profile("http://10.0.0.1:18789"))
+        var merged = existing
+        emptyList<ConnectionProfile>().forEach { merged = ConnectionProfile.mergeByIdentity(merged, it) }
+        assertEquals(existing, merged)
+    }
 }

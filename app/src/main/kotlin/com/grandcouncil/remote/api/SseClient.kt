@@ -108,9 +108,12 @@ class SseClient(
             } else url
         }
 
-        /** tl2222 代理模式：/tabs/events 事件流 URL（token 模式附加 ?token=） */
+        /** tl2222 代理模式：/tabs/events 事件流 URL（token 模式附加 ?token=）。
+         *  tl2327：/tabs/events 是网关**根**级端点，必须用根 base——
+         *  用带 /p/<projectId>/ 的 normalizedBaseUrl() 会请求到 GET /p/<projectId>/tabs/events，
+         *  网关不代理该路径返 501（15s 重连循环）。 */
         fun tabsEventsUrl(profile: ConnectionProfile): String {
-            val base = profile.normalizedBaseUrl()
+            val base = profile.normalizedRootBaseUrl()
             val url = "${base}tabs/events"
             return if (profile.authMode == AuthMode.TOKEN && profile.token.isNotBlank()) {
                 "$url?token=${profile.token}"

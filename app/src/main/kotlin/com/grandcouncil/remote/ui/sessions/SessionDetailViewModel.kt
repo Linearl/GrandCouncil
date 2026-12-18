@@ -135,13 +135,44 @@ enum class ApprovalMode(val wire: String, val label: String) {
     YOLO("yolo", "放行"),
 }
 
+
+/**
+ * tl2340：会话详情页持有的连接配置是否已「生效性」变更（需要断开重连）。
+ *
+ * 判据字段=参与请求构造/事件流的全部连接参数（baseUrl/authMode/token/password/projectId/
+ * timeoutMs/allowSelfSignedTls/desktopProxyMode）；name/color/type 等纯展示元数据变更不算——
+ * 那些不需要重连（ConnectionProfile.copy 的非连接字段）。
+ *
+ * 纯函数，JVM 可测（破坏即红：漏判一个连接字段=配置改了却不断开重连，回到 tl2340 现场）。
+ */
+fun ConnectionProfile.isEffectivelyDifferentFrom(other: ConnectionProfile): Boolean {
+    if (this === other) return false
+    return baseUrl.trim() != other.baseUrl.trim() ||
+        authMode != other.authMode ||
+        token != other.token ||
+        password != other.password ||
+        (projectId ?: "") != (other.projectId ?: "") ||
+        timeoutMs != other.timeoutMs ||
+        allowSelfSignedTls != other.allowSelfSignedTls ||
+        desktopProxyMode != other.desktopProxyMode
+}
+
+/** tl2340：配置已修改正在重连的提示文案（UI 与 VM 共用单一真相源） */
+const val CONFIG_RECONNECTING_NOTICE = "配置已修改，正在重新连接…"
+
 class SessionDetailViewModel(
-    private val profile: ConnectionProfile,
     private val session: RemoteSession?,
     private val repository: SessionRepository,
     private val prefs: AppPreferences,
-    private val sseClient: SseClient = SseClient.forProfile(profile),
+    initialProfile: ConnectionProfile,
+    initialSseClient: SseClient? = null,
 ) : ViewModel() {
+
+    /** tl2340：当前生效的连接配置（配置页改动后由 [reconnectOnProfileChange] 切换） */
+    private var profile: ConnectionProfile = initialProfile
+    private var sseClient: SseClient = initialSseClient ?: SseClient.forProfile(initialProfile)
+    /** 在飞 SSE 事件流协程（tl2340 断开重连时 cancel） */
+    private var sseJob: kotlinx.coroutines.Job? = null
 
     private val _uiState = MutableStateFlow(SessionDetailUiState())
     val uiState: StateFlow<SessionDetailUiState> = _uiState.asStateFlow()
@@ -178,11 +209,17 @@ class SessionDetailViewModel(
             _uiState.value = _uiState.value.copy(childSessionAvailable = caps.contains("child-session"))
         }
         load()
-        if (isProxyMode) {
-            observeProxyTabsEvents()
-        } else {
-            observeEvents()
-        }
+        startEventStream(profile.desktopProxyMode)
+    }
+
+    /**
+     * tl2340：（重）启事件流。先停掉在飞 SSE（断开此前的会话连接），再按当前 profile 起新流。
+     * 直连=POST /events；代理=GET /tabs/events。
+     */
+    private fun startEventStream(proxyMode: Boolean) {
+        sseJob?.cancel()
+        sseJob = null
+        if (proxyMode) observeProxyTabsEvents() else observeEvents()
     }
 
     fun load() {
@@ -260,7 +297,7 @@ class SessionDetailViewModel(
      */
     private suspend fun loadProxyHistory() {
         val s = session ?: return
-        val projectId = s.path.substringBeforeLast('/').substringAfterLast('/').ifBlank { "global" }
+        val projectId = profile.projectId?.takeIf { it.isNotBlank() } ?: "global" // 取连接作用域的 projectId（path 提取会错拿 sessions）
         repository.resumeSession(profile, projectId, s.path).fold(
             onSuccess = {
                 repository.loadProjectHistory(profile, projectId, s.id).fold(
@@ -489,7 +526,7 @@ class SessionDetailViewModel(
 
     /** 常开事件流：聊天/审批/状态全部由它驱动（SSE 为唯一真相源；断线自动重连） */
     private fun observeEvents() {
-        viewModelScope.launch {
+        sseJob = viewModelScope.launch {
             // 重试风暴治理（20261214）：断线重连从固定 3s 改指数退避（3s→6s→…→60s 封顶），
             // 任一事件到达即归零——目标不可达时不再以 3s 节奏持续制造新建连接
             //（AP 客户端会话表/conntrack 压力源；网关根 /events 404 循环同被治理）
@@ -626,7 +663,7 @@ class SessionDetailViewModel(
      * data 帧三类：tab_event（frame.tabId 路由到对应 tab）/ runtime_event（列表刷新信号）/ gap（消费过慢丢帧，必须重置）。
      */
     private fun observeProxyTabsEvents() {
-        viewModelScope.launch {
+        sseJob = viewModelScope.launch {
             var reconnectAttempt = 0
             while (true) {
                 try {
@@ -719,7 +756,7 @@ class SessionDetailViewModel(
         val raw = text.trim()
         if (raw.isEmpty()) return false
         val s = session ?: return false
-        val projectId = s.path.substringBeforeLast('/').substringAfterLast('/').ifBlank { "global" }
+        val projectId = profile.projectId?.takeIf { it.isNotBlank() } ?: "global" // 取连接作用域的 projectId（path 提取会错拿 sessions）
         val userMsg = RemoteMessage(
             id = "user-${System.currentTimeMillis()}",
             role = Role.USER,
@@ -983,6 +1020,33 @@ class SessionDetailViewModel(
         val cur = _uiState.value
         if (cur.actionNotice != null || cur.forceTakeoverOffered) {
             _uiState.value = cur.copy(actionNotice = null, forceTakeoverOffered = false)
+        }
+    }
+
+    /**
+     * tl2340：连接配置在配置页被改后即时生效——断开此前的会话连接，按新配置重连。
+     *
+     * 触发点：MainScreen 监听 ConnectionStore.profiles，发现当前会话持有的 profile 有
+     * 生效性变更（[ConnectionProfile.isEffectivelyDifferentFrom]）时调用本方法。
+     * 行为：置「配置已修改，正在重新连接…」状态条 → 取消在飞 SSE → 释放旧租约 →
+     * 按新 profile 重建事件流并重载正文。不重建 ViewModel（保留消息列表，避免整页闪白）。
+     */
+    fun reconnectOnProfileChange(newProfile: ConnectionProfile) {
+        if (!profile.isEffectivelyDifferentFrom(newProfile)) return
+        _uiState.value = _uiState.value.copy(
+            statusText = CONFIG_RECONNECTING_NOTICE,
+            running = false,
+        )
+        viewModelScope.launch {
+            // 断开此前的会话连接：取消 SSE 协程 + 释放旧配置下的租约（失败静默，serve 90s 过期兜底）
+            sseJob?.cancel()
+            runCatching { repository.releaseDeviceLease(profile, profile.projectId, session?.id) }
+            // 重连：切换到新 profile 后重建 SSE + 重载正文（load 保留 acquiredHere 等页面内状态）
+            profile = newProfile
+            sseClient = SseClient.forProfile(newProfile)
+            _uiState.value = _uiState.value.copy(desktopProxyMode = newProfile.desktopProxyMode)
+            load()
+            startEventStream(newProfile.desktopProxyMode)
         }
     }
 

@@ -717,7 +717,7 @@ private fun DeviceProjectList(
                     )
                     Text(
                         profile.name,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = SessionListTier.PROJECT.textStyle(),
                         modifier = Modifier.padding(start = 6.dp),
                     )
                 }
@@ -840,7 +840,7 @@ private fun LazyListScope.projectWithSessions(
             Box(Modifier.size(10.dp).background(color, CircleShape))
             Text(
                 project.name.ifBlank { project.id },
-                style = MaterialTheme.typography.bodyLarge,
+                style = SessionListTier.PROJECT.textStyle(),
                 modifier = Modifier.padding(start = 8.dp).weight(1f),
             )
             if (notRunningMark) {
@@ -957,7 +957,7 @@ private fun GroupHeader(title: String, collapsed: Boolean, onToggle: () -> Unit)
         )
         Text(
             title,
-            style = MaterialTheme.typography.labelMedium,
+            style = SessionListTier.PROJECT_GROUP.textStyle(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -983,7 +983,7 @@ private fun StoppedSummaryRow(count: Int, expanded: Boolean, onToggle: () -> Uni
         )
         Text(
             stringResource(R.string.sessions_stopped_projects, count),
-            style = MaterialTheme.typography.bodyMedium,
+            style = SessionListTier.PROJECT_GROUP.textStyle(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -1001,7 +1001,7 @@ private fun DayHeader(day: String, count: Int, collapsed: Boolean, onToggle: () 
     ) {
         Text(
             "$day · $count",
-            style = MaterialTheme.typography.labelSmall,
+            style = SessionListTier.SESSION_GROUP.textStyle(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
@@ -1052,7 +1052,7 @@ private fun ProjectGroupedList(
                             append(if (profile.id in onlineIds) "  ●在线" else "  ○离线")
                             append("（${sessions.size}）")
                         },
-                        style = MaterialTheme.typography.labelMedium,
+                        style = SessionListTier.SESSION_GROUP.textStyle(),
                         color = if (profile.id in onlineIds) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 6.dp),
@@ -1110,7 +1110,7 @@ private fun SessionGroupedList(
             item(key = "day-$label") {
                 Text(
                     label,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = SessionListTier.SESSION_GROUP.textStyle(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
@@ -1405,8 +1405,7 @@ private fun SessionItem(
                     Column(Modifier.weight(1f)) {
                         Text(
                             session.title,
-                            style = if (density == DensityPreset.COMPACT) MaterialTheme.typography.bodyMedium
-                            else MaterialTheme.typography.titleSmall,
+                            style = SessionListTier.SESSION.textStyle(),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )

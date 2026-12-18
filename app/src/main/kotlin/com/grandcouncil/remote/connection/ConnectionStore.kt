@@ -76,6 +76,44 @@ class ConnectionStore(private val context: Context) {
         }
     }
 
+    /**
+     * tl2338：导出连接配置（JSON，含 token 明文）——卸载重装/换机前备份用。
+     *
+     * 调用方负责把返回串安全落盘（SAF 写用户选的文件）。凭据是明文导出：备份文件
+     * 本身是敏感数据，提示用户别放共享目录。Android Keystore 密钥随 App 卸载消失，
+     * 重装后无法解密旧密文——所以导出走明文、导入时重新加密，这是唯一能让配置
+     * 在「卸载→重装」后复活的路径（tl2338 根因：签名不匹配被迫卸载重装清 DataStore）。
+     */
+    suspend fun exportConnections(): String {
+        val current = context.connectionDataStore.data.first()[profilesKey]
+            ?.let { raw -> runCatching { json.decodeFromString(serializer, raw) }.getOrDefault(emptyList()) }
+            ?.map { it.decryptCredentials() }
+            .orEmpty()
+        return json.encodeToString(serializer, current)
+    }
+
+    /**
+     * tl2338：导入连接配置（[exportConnections] 的逆操作）。
+     *
+     * 与现存条目按身份键合并（[ConnectionProfile.mergeByIdentity]），不整表覆盖——
+     * 重装后导入不会冲掉用户已重建的新连接。token/password 重新走 Keystore 加密落盘。
+     * @return 合并后的条目总数。
+     */
+    suspend fun importConnections(jsonText: String): Int {
+        val imported = runCatching { json.decodeFromString(serializer, jsonText) }
+            .getOrDefault(emptyList())
+            .map { it.decryptCredentials() }
+        if (imported.isEmpty()) return 0
+        val current = context.connectionDataStore.data.first()[profilesKey]
+            ?.let { raw -> runCatching { json.decodeFromString(serializer, raw) }.getOrDefault(emptyList()) }
+            ?.map { it.decryptCredentials() }
+            .orEmpty()
+        var merged = current
+        imported.forEach { merged = ConnectionProfile.mergeByIdentity(merged, it) }
+        save(merged)
+        return merged.size
+    }
+
     /** 加密边界：明文 → 密文（空凭据跳过；加密失败保留原文避免数据丢失） */
     private fun ConnectionProfile.encryptCredentials(): ConnectionProfile = copy(
         token = if (token.isNotBlank()) CredentialCipher.encrypt(token) ?: token else token,

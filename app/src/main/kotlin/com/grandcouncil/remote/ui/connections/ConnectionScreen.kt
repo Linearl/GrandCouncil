@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -119,6 +120,46 @@ private fun ConnectionContent(
     viewModel: ConnectionViewModel,
     padding: androidx.compose.foundation.layout.PaddingValues,
 ) {
+    // tl2338：装新包丢连接配置——导出/导入备份（卸载重装后导入即恢复，不再丢配置）
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pendingExportJson by remember { mutableStateOf<String?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val json = pendingExportJson
+        pendingExportJson = null
+        if (uri != null && json != null) {
+            runCatching {
+                ctx.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+            }.onSuccess {
+                android.widget.Toast.makeText(ctx, "已导出连接配置备份", android.widget.Toast.LENGTH_SHORT).show()
+            }.onFailure { e ->
+                android.widget.Toast.makeText(ctx, "导出失败：${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
+            }.onSuccess { text ->
+                if (!text.isNullOrBlank()) viewModel.importConnections(text)
+            }.onFailure { e ->
+                android.widget.Toast.makeText(ctx, "读取备份失败：${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    // 导出/导入反馈条（消费后清空）
+    LaunchedEffect(state.transferNotice) {
+        state.transferNotice?.let { msg ->
+            android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
+            viewModel.clearTransferNotice()
+        }
+    }
+
     Scaffold(
         floatingActionButton = {
             FloatingActionButton(onClick = { viewModel.openEditor() }) {
@@ -133,6 +174,31 @@ private fun ConnectionContent(
             }
         } else {
             LazyColumn(contentModifier.fillMaxSize().padding(p)) {
+                // tl2338：备份/恢复入口——装新包（签名不匹配被迫卸载重装）前备份，重装后导入恢复
+                item(key = "transfer-actions") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "连接配置备份",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            scope.launch {
+                                viewModel.exportConnections { json ->
+                                    pendingExportJson = json
+                                    exportLauncher.launch("grandcouncil-connections.json")
+                                }
+                            }
+                        }) { Text("导出") }
+                        TextButton(onClick = {
+                            importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        }) { Text("导入") }
+                    }
+                }
                 items(state.profiles, key = { "${it.id}-${it.identityKey()}" }) { profile ->
                     ProfileItem(
                         profile = profile,

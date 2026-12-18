@@ -47,10 +47,25 @@ data class ConnectionProfile(
             val prefix = "/p/" + projectId.trim().trim('/')
             url = url.trimEnd('/') + prefix + "/"
         }
+        return normalizeRoot(url)
+    }
+
+    /**
+     * tl2327 网关**根** base：不带 `/p/<projectId>/` 前缀的规范化地址（只补 scheme、保尾斜杠）。
+     *
+     * 根级端点（`/tabs`、`/tabs/open`、`/tabs/events`、`/tabs/<id>/<action>`）挂在网关根上，
+     * 必须用它——用 [normalizedBaseUrl]（带 `/p/<projectId>/`）会请求到
+     * `GET /p/<projectId>/tabs/events`，网关不代理该路径，返回 501（15s 重连循环）。
+     * 项目级端点（`/p/<id>/history`、`/p/<id>/inbox/items`）继续用 [normalizedBaseUrl]。
+     */
+    fun normalizedRootBaseUrl(): String = normalizeRoot(baseUrl.trim())
+
+    /** [normalizedBaseUrl]/[normalizedRootBaseUrl] 共用的规范化：补 scheme + 确保尾斜杠。 */
+    private fun normalizeRoot(url: String): String {
         if (url.isEmpty()) return url
-        url = normalizeScheme(url)
-        if (!url.endsWith("/")) url = "$url/"
-        return url
+        var u = normalizeScheme(url)
+        if (!u.endsWith("/")) u = "$u/"
+        return u
     }
 
     /**

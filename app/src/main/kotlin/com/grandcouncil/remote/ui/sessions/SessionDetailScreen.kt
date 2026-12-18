@@ -160,6 +160,9 @@ fun SessionDetailScreen(
     onOpenSession: (RemoteSession?) -> Unit = {},
     /** 任务 702 B⑤：系统分享进入时预填输入框（仅首次组合生效，一次性） */
     initialInputText: String? = null,
+    /** tl2340：配置修改即时生效——非空表示连接配置已变、需断开重连（消费后回调清空） */
+    reconnectProfile: ConnectionProfile? = null,
+    onReconnectConsumed: (ConnectionProfile) -> Unit = {},
     viewModel: SessionDetailViewModel = viewModel(
         factory = SessionDetailViewModelFactory(
             profile = profile,
@@ -273,6 +276,14 @@ fun SessionDetailScreen(
                     Toast.makeText(context, "读取图片失败", Toast.LENGTH_SHORT).show()
                 }
             }
+        }
+    }
+
+    // tl2340：配置已修改 → 断开此前的会话连接并按新配置重连（文案=CONFIG_RECONNECTING_NOTICE）
+    LaunchedEffect(reconnectProfile) {
+        reconnectProfile?.let { newProfile ->
+            viewModel.reconnectOnProfileChange(newProfile)
+            onReconnectConsumed(newProfile)
         }
     }
 
@@ -497,6 +508,19 @@ fun SessionDetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f))
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+                // tl2340：配置修改即时生效——断开重连期间的状态条（不依赖 running，配置改动时
+                // 未必在生成中；文案单一真相源=CONFIG_RECONNECTING_NOTICE）
+                if (state.statusText == CONFIG_RECONNECTING_NOTICE) {
+                    Text(
+                        state.statusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f))
                             .padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
@@ -1829,10 +1853,10 @@ class SessionDetailViewModelFactory(
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
         SessionDetailViewModel(
-            profile,
-            session,
-            SessionRepository(),
-            AppPreferences(appContext),
+            session = session,
+            repository = SessionRepository(),
+            prefs = AppPreferences(appContext),
+            initialProfile = profile,
         ) as T
 }
 

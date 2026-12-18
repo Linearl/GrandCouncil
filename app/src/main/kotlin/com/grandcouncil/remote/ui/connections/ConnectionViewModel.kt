@@ -27,6 +27,8 @@ data class ConnectionUiState(
     /** 测试/保存分离（20261213 用户规格）：「测试」显式跑诊断，通过后「保存」才放行。
      *  编辑器内连接字段（地址/令牌/超时/项目）任一变更即重置为 false，须重测。 */
     val editorTestPassed: Boolean = false,
+    /** tl2338：导出/导入连接配置的反馈（成功/失败文案，UI 消费后清空） */
+    val transferNotice: String? = null,
 )
 
 class ConnectionViewModel(
@@ -130,6 +132,48 @@ class ConnectionViewModel(
             // GC-20：保存成功记最近链接（供新建表单快捷复用）
             connectionStore.recordRecent(profile.baseUrl)
             closeEditor()
+        }
+    }
+
+    /**
+     * tl2338：导出连接配置 JSON（含 token 明文）——调用方 SAF 落盘。
+     * 卸载重装/换机前备份；重装后用 [importConnections] 恢复，配置不再丢。
+     */
+    fun exportConnections(onReady: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { connectionStore.exportConnections() }
+                .onSuccess { json ->
+                    onReady(json)
+                    _uiState.value = _uiState.value.copy(transferNotice = "已导出 ${uiState.value.profiles.size} 条连接配置（含令牌明文，请妥善保管备份文件）")
+                }
+                .onFailure { e ->
+                    _uiState.value = _uiState.value.copy(transferNotice = "导出失败：${e.message ?: "未知错误"}")
+                }
+        }
+    }
+
+    /**
+     * tl2338：导入连接配置（与现存条目按身份键合并，不整表覆盖）。
+     * 重装后导入即恢复连接；token/password 重新走 Keystore 加密落盘。
+     */
+    fun importConnections(jsonText: String) {
+        viewModelScope.launch {
+            runCatching { connectionStore.importConnections(jsonText) }
+                .onSuccess { count ->
+                    _uiState.value = _uiState.value.copy(
+                        transferNotice = if (count == 0) "导入内容为空或无有效连接" else "已导入，现有 $count 条连接",
+                    )
+                }
+                .onFailure { e ->
+                    _uiState.value = _uiState.value.copy(transferNotice = "导入失败：${e.message ?: "未知错误"}")
+                }
+        }
+    }
+
+    /** UI 消费完导出/导入反馈后清空 */
+    fun clearTransferNotice() {
+        if (_uiState.value.transferNotice != null) {
+            _uiState.value = _uiState.value.copy(transferNotice = null)
         }
     }
 

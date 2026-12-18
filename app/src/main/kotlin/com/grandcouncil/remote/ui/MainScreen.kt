@@ -51,6 +51,7 @@ import com.grandcouncil.remote.repository.SessionRepository
 import com.grandcouncil.remote.ui.sessions.AggregatedSession
 import com.grandcouncil.remote.ui.sessions.SessionDetailScreen
 import com.grandcouncil.remote.ui.sessions.SessionDrawerContent
+import com.grandcouncil.remote.ui.sessions.isEffectivelyDifferentFrom
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.firstOrNull
@@ -76,6 +77,8 @@ fun MainScreen(
     val scope = rememberCoroutineScope()
     var section by remember { mutableStateOf(MainSection.CHAT) }
     var selectedSession by remember { mutableStateOf<AggregatedSession?>(null) }
+    // tl2340：配置修改即时生效——当前会话持有的 profile 有生效性变更时，触发断开重连
+    var reconnectRequest by remember { mutableStateOf<ConnectionProfile?>(null) }
     // 草稿聊天（新建会话后进入空白聊天，session=null）
     var draftProfile by remember { mutableStateOf<ConnectionProfile?>(null) }
     // 任务 702 B⑤：分享预填文本（随草稿传入详情页输入框，一次性消费）
@@ -112,6 +115,18 @@ fun MainScreen(
             if (target != null) {
                 selectedSession = AggregatedSession(target, profile)
                 section = MainSection.CHAT
+            }
+        }
+    }
+
+    // tl2340：监听连接配置变更，发现当前会话 profile 有生效性变更即请求断开重连。
+    // 只在会话详情页（selectedSession != null）触发；草稿/列表不涉及在飞连接。
+    LaunchedEffect(selectedSession) {
+        val held = selectedSession ?: return@LaunchedEffect
+        ConnectionStore(appContext).profiles.collect { profiles ->
+            val latest = profiles.firstOrNull { it.id == held.profile.id } ?: return@collect
+            if (held.profile.isEffectivelyDifferentFrom(latest)) {
+                reconnectRequest = latest
             }
         }
     }
@@ -191,12 +206,25 @@ fun MainScreen(
                         selected != null -> SessionDetailScreen(
                             profile = selected.profile.copy(projectId = selected.projectId),
                             session = selected.session,
+                            reconnectProfile = reconnectRequest,
+                            onReconnectConsumed = { newProfile ->
+                                // tl2340：重连请求被消费后，同步会话持有的 profile（后续 diff 不再误触发）
+                                reconnectRequest = null
+                                selectedSession = selectedSession?.copy(profile = newProfile)
+                            },
                             modifier = Modifier.padding(padding),
                             // 任务 540：派生子会话后直接切换选中（浏览位置同步记录）
                             onOpenSession = { created ->
                                 if (created != null) {
-                                    selectedSession = AggregatedSession(created, selected.profile)
-                                    rememberPosition(selected.profile, created.id)
+                                    // tl2340：换会话时按最新存储的 profile 组装（不沿用可能已过期的旧引用）
+                                    scope.launch {
+                                        val latest = runCatching {
+                                            ConnectionStore(appContext).profiles.first()
+                                                .firstOrNull { it.id == selected.profile.id }
+                                        }.getOrNull() ?: selected.profile
+                                        selectedSession = AggregatedSession(created, latest)
+                                        rememberPosition(latest, created.id)
+                                    }
                                 }
                             },
                         )

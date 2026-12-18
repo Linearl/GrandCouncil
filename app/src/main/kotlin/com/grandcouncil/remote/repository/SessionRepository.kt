@@ -393,10 +393,11 @@ class SessionRepository {
 
     // ---- 桌面代理模式（tl2222：/tabs 系列）----
 
-    /** GET /tabs — 列出桌面已开标签页（代理模式数据源） */
+    /** GET /tabs — 列出桌面已开标签页（代理模式数据源）。
+     *  tl2327：/tabs 是网关**根**级端点，必须用根 base——带 /p/<projectId>/ 前缀会 501。 */
     suspend fun listTabs(profile: ConnectionProfile): Result<List<com.grandcouncil.remote.api.dto.TabListEntryDto>> =
         withContext(Dispatchers.IO) {
-            runCatching { HttpClientFactory.createApi(profile).listTabs() }
+            runCatching { HttpClientFactory.createApi(profile.copy(projectId = null)).listTabs() }
         }
 
     /**
@@ -422,23 +423,26 @@ class SessionRepository {
                     topicId?.let { put("topicId", JsonPrimitive(it)) }
                     sessionPath?.let { put("sessionPath", JsonPrimitive(it)) }
                 }
-                HttpClientFactory.createApi(profile.copy(projectId = projectId)).openTab(body)
+                // tl2327：/tabs/open 是网关**根**级端点，用根 base；projectId 走 body 路由，不进 URL 前缀
+                HttpClientFactory.createApi(profile.copy(projectId = null)).openTab(body)
             }
         }
 
-    /** POST /tabs/{id}/close — 遥控关 tab（仅 remoteOpened=true 的行可关） */
+    /** POST /tabs/{id}/close — 遥控关 tab（仅 remoteOpened=true 的行可关）。
+     *  tl2327：/tabs/<id>/close 是网关**根**级端点，用根 base。 */
     suspend fun closeTab(profile: ConnectionProfile, tabId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                HttpClientFactory.createApi(profile).closeTab(tabId)
+                HttpClientFactory.createApi(profile.copy(projectId = null)).closeTab(tabId)
             }.map { }
         }
 
-    /** POST /tabs/{id}/cancel — 取消当前回合（等效桌面终止按钮；stopLevel 1/2/3 三级升级） */
+    /** POST /tabs/{id}/cancel — 取消当前回合（等效桌面终止按钮；stopLevel 1/2/3 三级升级）。
+     *  tl2327：/tabs/<id>/cancel 是网关**根**级端点，用根 base。 */
     suspend fun cancelTab(profile: ConnectionProfile, tabId: String): Result<com.grandcouncil.remote.api.dto.TabCancelResponseDto> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val json = HttpClientFactory.createApi(profile).cancelTab(tabId)
+                val json = HttpClientFactory.createApi(profile.copy(projectId = null)).cancelTab(tabId)
                 com.grandcouncil.remote.api.dto.TabCancelResponseDto(
                     status = json["status"]?.jsonPrimitive?.contentOrNull ?: "",
                     stopLevel = json["stopLevel"]?.jsonPrimitive?.intOrNull ?: 0,
@@ -463,7 +467,7 @@ class SessionRepository {
                     put("input", JsonPrimitive(input))
                     put("source", JsonPrimitive("gateway-inbox:${com.grandcouncil.remote.DeviceIdentity.id()}"))
                 }
-                HttpClientFactory.createApi(profile.copy(projectId = projectId)).injectInboxItem(projectId, body)
+                HttpClientFactory.createApi(profile.copy(projectId = projectId)).injectInboxItem(body)
             }
         }
 
@@ -499,9 +503,9 @@ class SessionRepository {
             val api = HttpClientFactory.createApi(profile.copy(projectId = projectId, timeoutMs = 45_000L))
             val cached = sessionName?.let { HistoryCursorStore.load(it) }
             val resp = if (cached != null && sessionName != null) {
-                api.projectHistory(projectId, sessionName, since = cached.count, prefix = cached.digest)
+                api.projectHistory(sessionName, since = cached.count, prefix = cached.digest)
             } else {
-                api.projectHistory(projectId, sessionName)
+                api.projectHistory(sessionName)
             }
             val raw = resp.body()?.string().orEmpty()
             val cursorHeader = resp.headers()["X-History-Cursor"]

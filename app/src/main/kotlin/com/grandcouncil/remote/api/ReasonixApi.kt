@@ -195,10 +195,13 @@ interface ReasonixApi {
      * 请求体：{"session":"<会话名>","input":"<文本>","source":"gateway-inbox:<deviceId>"}。
      * 成功 202 + InboxReceipt（itemID/disposition/position/paused/idempotent/source）。
      * disposition："immediate"（立即派发）/"followup"（回合结束发送）。
+     *
+     * 路径写成裸 `inbox/items`（非 `p/{projectId}/inbox/items`）——与 `resume`/`sessions` 同款：
+     * baseUrl 由 `createApi(profile.copy(projectId = projectId))` 携带 `/p/<projectId>/` 前缀，
+     * 路径再带一次会双前缀（`/p/x/p/x/inbox/items`）→ 501。projectId 不进 @Path（已由 baseUrl 承载）。
      */
-    @POST("p/{projectId}/inbox/items")
+    @POST("inbox/items")
     suspend fun injectInboxItem(
-        @retrofit2.http.Path("projectId") projectId: String,
         @Body body: JsonObject,
     ): InboxReceiptDto
 
@@ -208,10 +211,13 @@ interface ReasonixApi {
      * GET /p/{projectId}/history — 读取指定项目的会话历史（代理模式正文源，tl2163 增量 cursor）。
      * [sessionName] 非空时读取指定会话（/resume + history 组合的项目路由版本）。
      * 用 Response<ResponseBody> 拿 X-History-Cursor 响应头（与直连模式 ReasonixAdapter 同款）。
+     *
+     * 路径写成裸 `history`（非 `p/{projectId}/history`）——与 `resume`/`sessions` 同款：
+     * baseUrl 已携带 `/p/<projectId>/` 前缀，路径再带一次会双前缀（`/p/x/p/x/history`）→ 501。
+     * projectId 不进 @Path（已由 baseUrl 承载）。
      */
-    @GET("p/{projectId}/history")
+    @GET("history")
     suspend fun projectHistory(
-        @retrofit2.http.Path("projectId") projectId: String,
         @Query("session") sessionName: String? = null,
         @Query("since") since: Int? = null,
         @Query("prefix") prefix: String? = null,
