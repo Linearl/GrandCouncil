@@ -2,7 +2,7 @@ package com.grandcouncil.remote.ui.sessions
 
 import com.grandcouncil.remote.api.dto.ProjectEntryDto
 import com.grandcouncil.remote.model.AgentType
-import com.grandcouncil.remote.model.HeldBy
+
 import com.grandcouncil.remote.model.RemoteSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,7 +83,7 @@ class ProjectSectionsTest {
     // ---- 会话的日期标题
 
     private fun s(id: String) = AggregatedSession(
-        session = RemoteSession(id = id, title = id, turns = 0, isCurrent = false, heldBy = HeldBy.FREE, agent = AgentType.REASONIX, path = "/x/$id.jsonl"),
+        session = RemoteSession(id = id, title = id, turns = 0, isCurrent = false, agent = AgentType.REASONIX, path = "/x/$id.jsonl"),
         profile = com.grandcouncil.remote.connection.ConnectionProfile(id = "c", name = "c", baseUrl = "http://127.0.0.1:1"),
     )
 

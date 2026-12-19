@@ -48,7 +48,7 @@ import com.grandcouncil.remote.connection.ConnectionProfile
 import com.grandcouncil.remote.connection.ConnectionStore
 import com.grandcouncil.remote.connection.SessionKeepAliveService
 import com.grandcouncil.remote.model.RemoteSession
-import com.grandcouncil.remote.model.HeldBy
+// tl2372: HeldBy import 已删除（接管模式全面移除）
 import com.grandcouncil.remote.model.AgentType
 import com.grandcouncil.remote.repository.SessionRepository
 import com.grandcouncil.remote.ui.sessions.AggregatedSession
@@ -216,7 +216,7 @@ fun MainScreen(
                                     buildString {
                                         append(sel?.profile?.name ?: "")
                                         if (!sel?.projectId.isNullOrBlank()) append(" · ${sel?.projectId}")
-                                        if (sel?.profile?.desktopProxyMode == true) append(" · 代理")
+                                        // tl2372: desktopProxyMode 已移除（恒代理）——不再显示「· 代理」后缀
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -339,7 +339,7 @@ fun MainScreen(
                                 title = tab.title.ifBlank { tab.desktopLabel.ifBlank { "新会话" } },
                                 turns = 0,
                                 isCurrent = true,
-                                heldBy = HeldBy.FREE,
+                                // tl2372: heldBy 字段已删除（接管模式全面移除）
                                 agent = com.grandcouncil.remote.model.AgentType.REASONIX,
                                 path = tab.sessionPath ?: "",
                             )

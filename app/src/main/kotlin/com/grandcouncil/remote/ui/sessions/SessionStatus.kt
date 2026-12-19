@@ -1,7 +1,6 @@
 package com.grandcouncil.remote.ui.sessions
 
 import com.grandcouncil.remote.api.dto.TabListEntryDto
-import com.grandcouncil.remote.model.HeldBy
 import com.grandcouncil.remote.model.RemoteSession
 
 /**
@@ -10,16 +9,15 @@ import com.grandcouncil.remote.model.RemoteSession
  * 现场（tl2332）：设备下两个标签都空闲，点「运行中」或「待处理」仍能看到相同两行——
  * 因为旧筛选拿 `isCurrent`/`heldBy` 当状态。任务书：「持有控制权不能证明模型在运行，
  * 也不能证明存在待审批」。必须用服务端事实判定：
- *  - 代理（桌面 tab）：running / pendingPrompt / activityStatus / phase 等事实；
- *  - 直连：自身可证实的状态（isCurrent=当前绑定，非「正在跑」）。
+ *  - 代理（桌面 tab）：running / pendingPrompt / activityStatus / phase 等事实。
  *
- * 独立表示当前行、持有者、运行、待处理与失败（任务书：四种状态独立，可同时符合多个）。
+ * 独立表示当前行、运行、待处理与失败（任务书：四种状态独立，可同时符合多个）。
+ *
+ * tl2372: 接管模式全面移除——HELD 状态已删除（恒代理，无所有权竞争）。
  */
 enum class SessionRealState {
     /** 当前选中/绑定的行 */
     CURRENT,
-    /** 持有者（本机/电脑端） */
-    HELD,
     /** 模型正在运行（真实运行信号） */
     RUNNING,
     /** 回合正在等待输入（pendingPrompt / waiting_confirmation） */
@@ -31,7 +29,7 @@ enum class SessionRealState {
 }
 
 /**
- * 计算一个会话的真实状态集合（纯函数，JVM 可测；破坏即红：改回只查 isCurrent/heldBy 必须红）。
+ * 计算一个会话的真实状态集合（纯函数，JVM 可测；破坏即红：改回只查 isCurrent 必须红）。
  *
  * @param session 会话快照
  * @param tab 代理模式下该会话对应的桌面 tab（直连为 null）
@@ -40,7 +38,6 @@ enum class SessionRealState {
 fun realStatesOf(session: RemoteSession, tab: TabListEntryDto?): Set<SessionRealState> {
     val states = mutableSetOf<SessionRealState>()
     if (session.isCurrent) states += SessionRealState.CURRENT
-    if (session.heldBy == HeldBy.ME || session.heldBy == HeldBy.OTHER) states += SessionRealState.HELD
 
     if (tab != null) {
         // 代理：用服务端事实（running / pendingPrompt / activityStatus / phase）
@@ -57,7 +54,7 @@ fun realStatesOf(session: RemoteSession, tab: TabListEntryDto?): Set<SessionReal
             states += SessionRealState.FAILED
         }
     } else {
-        // 直连：isCurrent=当前绑定（可证实），无独立运行信号——不据 heldBy 谎报运行/待审批
+        // 直连：isCurrent=当前绑定（可证实），无独立运行信号
         // 直连无失败信号 → 不命中 FAILED（任务书：无失败信号时隐藏该筛选，不固定返回空表）
     }
     return states

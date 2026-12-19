@@ -2,7 +2,6 @@ package com.grandcouncil.remote.ui.sessions
 
 import com.grandcouncil.remote.api.dto.TabListEntryDto
 import com.grandcouncil.remote.model.AgentType
-import com.grandcouncil.remote.model.HeldBy
 import com.grandcouncil.remote.model.RemoteSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,23 +9,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * tl2332 会话抽屉按真实状态筛选（服务端事实，不再拿 isCurrent/heldBy 当状态）。
+ * tl2332 会话抽屉按真实状态筛选（服务端事实，不再拿 isCurrent 当状态）。
  *
  * 验收①：两个空闲标签全部=2，运行中=0，待处理=0；注入运行/等待输入/待审批后运行中=1、待审批=1；
  *         等输入不可误报为待审批；清除事件后回到 0。
- * 反例（验收④）：把筛选改回检查 isCurrent 或 heldBy 必须失败。
+ * 反例（验收④）：把筛选改回检查 isCurrent 必须失败。
+ *
+ * tl2372: HeldBy/heldBy 测试已删除（接管模式全面移除）。
  */
 class SessionStatusTest {
 
     private fun session(
         isCurrent: Boolean = false,
-        heldBy: HeldBy = HeldBy.FREE,
     ) = RemoteSession(
         id = "s1",
         title = "t",
         turns = 0,
         isCurrent = isCurrent,
-        heldBy = heldBy,
         agent = AgentType.REASONIX,
         path = "/p/s1.jsonl",
     )
@@ -47,7 +46,7 @@ class SessionStatusTest {
 
     @Test
     fun `空闲标签运行中与待处理均为 0`() {
-        val s = session(isCurrent = true, heldBy = HeldBy.ME) // 当前且本人持有
+        val s = session(isCurrent = true) // 当前
         val t = tab() // 空闲
         val states = realStatesOf(s, t)
         assertFalse(matchesFilter(SessionFilter.RUNNING, states, false))
@@ -89,16 +88,6 @@ class SessionStatusTest {
         assertFalse(
             "运行中筛选不得退化成 isCurrent（反例：改回 isCurrent 必须红）",
             matchesFilter(SessionFilter.RUNNING, states, false),
-        )
-    }
-
-    @Test
-    fun `反例-仅按 heldBy 判待处理必失败`() {
-        // heldBy=ME 但标签空闲（无待审批）→ 不得命中 PENDING
-        val states = realStatesOf(session(heldBy = HeldBy.ME), tab())
-        assertFalse(
-            "待审批筛选不得退化成 heldBy（反例：改回 heldBy 必须红）",
-            matchesFilter(SessionFilter.PENDING, states, false),
         )
     }
 

@@ -2,7 +2,7 @@ package com.grandcouncil.remote.ui.sessions
 
 import com.grandcouncil.remote.connection.ConnectionProfile
 import com.grandcouncil.remote.model.AgentType
-import com.grandcouncil.remote.model.HeldBy
+
 import com.grandcouncil.remote.model.RemoteSession
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -18,7 +18,7 @@ class ScopedProfileTest {
     private fun session(projectId: String?) = AggregatedSession(
         session = RemoteSession(
             id = "s1", title = "s1", turns = 0, isCurrent = false,
-            heldBy = HeldBy.FREE, agent = AgentType.REASONIX, path = "/virtual/s1.jsonl",
+            agent = AgentType.REASONIX, path = "/virtual/s1.jsonl",
         ),
         profile = ConnectionProfile(id = "c1", name = "c1", baseUrl = "http://10.0.2.2:18998"),
         projectId = projectId,

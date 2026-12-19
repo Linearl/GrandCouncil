@@ -18,8 +18,7 @@ enum class Feature {
     MODELS,
     /** 上下文用量 */
     CONTEXT,
-    /** 会话接管/释放 */
-    TAKEOVER,
+    // tl2372: TAKEOVER 已删除（接管模式全面移除）
     /** 会话删除 */
     DELETE_SESSION,
     /** 新建会话 */

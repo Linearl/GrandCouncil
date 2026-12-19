@@ -1,7 +1,7 @@
 package com.grandcouncil.remote.widget
 
 import com.grandcouncil.remote.model.AgentType
-import com.grandcouncil.remote.model.HeldBy
+
 import com.grandcouncil.remote.model.RemoteSession
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -13,7 +13,7 @@ class WidgetSummaryTest {
 
     private fun session(id: String, isCurrent: Boolean = false) = RemoteSession(
         id = id, title = id, turns = 1, isCurrent = isCurrent,
-        heldBy = HeldBy.FREE, agent = AgentType.REASONIX, path = "/s/$id",
+        agent = AgentType.REASONIX, path = "/s/$id",
     )
 
     @Test

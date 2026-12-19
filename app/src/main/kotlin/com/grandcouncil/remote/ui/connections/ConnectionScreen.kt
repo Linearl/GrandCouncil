@@ -341,8 +341,7 @@ private fun ProfileEditorDialog(
     var agentType by remember { mutableStateOf(initial?.agentType ?: com.grandcouncil.remote.model.AgentType.REASONIX) }
     var connectionType by remember { mutableStateOf<com.grandcouncil.remote.connection.ConnectionType?>(initial?.type) }
     var projectId by remember { mutableStateOf(initial?.projectId ?: "") }
-    // tl2222 代理模式开关（默认开；向后兼容旧配置默认直连行为不变）
-    var desktopProxyMode by remember { mutableStateOf(initial?.desktopProxyMode ?: true) }
+    // tl2372: desktopProxyMode 开关已删除（恒代理，全面代理化）
     // Android 17+ 本地网络权限：目标是局域网地址且未授权时，点「测试」先拉系统授权弹窗
     val requestLocalNetwork = rememberLocalNetworkPermissionRequest()
     // tl1539 简化：认证固定 TOKEN（不再提供无 token/密码方式），authMode 选择器与密码框移除
@@ -573,31 +572,7 @@ private fun ProfileEditorDialog(
                 // 高级可选项（网关/超时）——普通直连无需动；agent 类型固定 REASONIX 不再暴露
                 OutlinedField("项目（连的是多项目网关时可选，平时留空）", projectId) { projectId = it }
                 OutlinedField(stringResource(R.string.field_timeout), timeout) { timeout = it }
-                // tl2222 代理模式开关（默认开）；tl2365 阶段1：代理模式=推荐默认，直连/接管=兼容保留
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "桌面代理模式（推荐）",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Switch(
-                        checked = desktopProxyMode,
-                        onCheckedChange = { desktopProxyMode = it },
-                    )
-                }
-                Text(
-                    if (desktopProxyMode) {
-                        "推荐：走桌面代理数据流（/tabs 列表 + inbox 发送 + /tabs/events 流式）——启动快、无需授权、功能完整。"
-                    } else {
-                        "兼容保留：直连/接管模式（/sessions + /submit）——需接管授权、功能受限，新功能不再更新。建议开启代理模式。"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
+                // tl2372: 桌面代理模式开关已删除（恒代理，全面代理化）
                 // C2 宿主侧命令：按表单值生成 serve 启动命令（端口取 baseUrl，默认 18789）。
                 // 这是给「电脑上没装桌面版、用命令行」的人用的进阶方式——加一句说明，
                 // 否则普通用户看到一串命令不知道是什么、该不该管。
@@ -731,7 +706,7 @@ private fun ProfileEditorDialog(
                             token = token.trim(),
                             password = "",
                             timeoutMs = timeout.toLongOrNull() ?: 20_000L,
-                            desktopProxyMode = desktopProxyMode,
+                            // tl2372: desktopProxyMode 已移除（恒代理）
                         )
                         // Android 17+：局域网目标未授权时先走系统授权弹窗，结果回来再测
                         val launched = requestLocalNetwork(draft.baseUrl) { onTest(draft) }
@@ -753,7 +728,7 @@ private fun ProfileEditorDialog(
                                 token = token.trim(),
                                 password = "",
                                 timeoutMs = timeout.toLongOrNull() ?: 20_000L,
-                                desktopProxyMode = desktopProxyMode,
+                                // tl2372: desktopProxyMode 已移除（恒代理）
                             )
                         )
                     },

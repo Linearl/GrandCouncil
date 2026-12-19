@@ -106,7 +106,7 @@ class ProxyModeTest {
     @Test
     fun `SessionDetailUiState 代理模式字段默认值`() {
         val state = SessionDetailUiState()
-        assertFalse(state.desktopProxyMode) // 默认 false（直连模式）
+        // tl2372: desktopProxyMode 已移除（恒代理）
         assertNull(state.tabEntry)
         assertEquals("", state.activityStatus)
         assertFalse(state.remoteOpening)
@@ -118,13 +118,12 @@ class ProxyModeTest {
     fun `SessionDetailUiState 代理模式字段可设置`() {
         val tab = TabListEntryDto(tabId = "tab-1", remoteOpened = true)
         val state = SessionDetailUiState(
-            desktopProxyMode = true,
             tabEntry = tab,
             activityStatus = "thinking",
             remoteOpening = true,
             inboxDisposition = "followup",
         )
-        assertTrue(state.desktopProxyMode)
+        // tl2372: desktopProxyMode 已移除（恒代理）
         assertNotNull(state.tabEntry)
         assertEquals("thinking", state.activityStatus)
         assertTrue(state.remoteOpening)
@@ -153,14 +152,12 @@ class ProxyModeTest {
         assertTrue(minTimeoutMs >= 120_000L)
     }
 
-    // ---- 代理模式 vs 直连模式数据流对比（设计稿 §2）----
+    // ---- 代理模式数据流（tl2372: 恒代理，无直连模式对比）----
 
     @Test
-    fun `代理模式与直连模式数据流区分`() {
-        // 代理模式：GET /tabs + GET /p/<id>/history + GET /tabs/events + POST /p/<id>/inbox/items + POST /tabs/open
-        // 直连模式：/sessions + /history + POST /submit + /events + heartbeat/takeover
-        val proxyMode = true
-        val directMode = false
-        assertTrue(proxyMode != directMode) // 两模式互斥
+    fun `代理模式数据流端点固定`() {
+        // tl2372: 恒代理——GET /tabs + GET /p/<id>/history + GET /tabs/events + POST /p/<id>/inbox/items + POST /tabs/open
+        val proxyEndpoints = listOf("/tabs", "/p/<id>/history", "/tabs/events", "/p/<id>/inbox/items", "/tabs/open")
+        assertTrue(proxyEndpoints.isNotEmpty())
     }
 }

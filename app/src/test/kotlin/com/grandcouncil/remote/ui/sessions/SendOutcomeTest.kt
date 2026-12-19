@@ -59,13 +59,14 @@ class SendOutcomeTest {
     }
 
     @Test
-    fun `409 失败转为可读的接管引导`() {
+    fun `409 失败显示可读错误`() {
+        // tl2372: 接管模式已移除——409 不再引导接管，只显示可读的发送失败
         val r = sendOutcome(
             Result.failure(RuntimeException("HTTP 409: write authority held by remote device")),
             before, "user-1", "你好",
         )
         assertFalse(r.accepted)
-        assertTrue(r.state.actionNotice!!.contains("接管"))
+        assertTrue(r.state.actionNotice!!.contains("发送失败"))
     }
 
     // ---- 成功的 Result：才认为已发送 ----

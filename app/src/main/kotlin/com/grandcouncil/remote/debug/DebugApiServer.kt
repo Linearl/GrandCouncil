@@ -21,7 +21,6 @@ import kotlinx.coroutines.withTimeout
  *   GET  /api/sessions?project=<projectId>&profile=<id|name> — list sessions
  *   GET  /api/test?profile=<id|name>     — run connection diagnostics, return step results
  *   POST /api/refresh                    — re-pull projects for every profile
- *   POST /api/takeover                   — body {"profile","project","sessionId"}
  *
  * All repository calls run with a timeout so a hung serve surfaces as a JSON
  * error instead of a stuck connection.
@@ -47,7 +46,7 @@ class DebugApiServer(
             uri == "/api/projects" -> handleProjects(query)
             uri == "/api/sessions" -> handleSessions(query)
             uri == "/api/refresh" && session.method == Method.POST -> handleRefresh()
-            uri == "/api/takeover" && session.method == Method.POST -> handleTakeover(readBody(session))
+            // tl2372: /api/takeover 路由已删除（接管模式全面移除）
             uri == "/api/test" -> handleTest(query)
             else -> error(Response.Status.NOT_FOUND, """{"error":"unknown path","path":${json(uri)}}""")
         }
@@ -99,7 +98,7 @@ class DebugApiServer(
         }.fold(
             onSuccess = { sessions ->
                 ok(sessions.joinToString(",", "[", "]") { s ->
-                    """{"id":${json(s.id)},"title":${json(s.title)},"turns":${s.turns},"current":${s.isCurrent},"heldBy":${opt(s.heldBy?.name)},"path":${json(s.path)},"group":${opt(s.group)},"desktopLabel":${opt(s.desktopLabel)},"desktopLabelSource":${opt(s.desktopLabelSource)}}"""
+                    """{"id":${json(s.id)},"title":${json(s.title)},"turns":${s.turns},"current":${s.isCurrent},"path":${json(s.path)},"group":${opt(s.group)},"desktopLabel":${opt(s.desktopLabel)},"desktopLabelSource":${opt(s.desktopLabelSource)}}"""
                 })
             },
             onFailure = { error(Response.Status.INTERNAL_ERROR, """{"error":${json(it.message ?: "listSessions failed")}}""") },
@@ -119,28 +118,7 @@ class DebugApiServer(
         return ok(parts.joinToString(",", "[", "]"))
     }
 
-    private suspend fun handleTakeover(body: String): Response {
-        val profileKey = Regex("\"profile\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)
-        val projectId = Regex("\"project\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)
-        val sessionId = Regex("\"sessionId\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)
-        if (profileKey == null || projectId == null || sessionId == null) {
-            return error(Response.Status.BAD_REQUEST, """{"error":"profile/project/sessionId required"}""")
-        }
-        val profile0 = pick(profiles(), profileKey)
-            ?: return error(Response.Status.NOT_FOUND, """{"error":"no profile"}""")
-        val session = withTimeout(30_000) {
-            repository.listSessionsForProject(profile0.copy(projectId = projectId), projectId)
-        }.fold(
-            onSuccess = { list -> list.firstOrNull { it.id == sessionId } },
-            onFailure = { null },
-        ) ?: return error(Response.Status.NOT_FOUND, """{"error":"session not found in current list"}""")
-        return withTimeout(30_000) {
-            repository.takeoverSession(profile0, projectId, session)
-        }.fold(
-            onSuccess = { ok("""{"ok":true,"session":${json(sessionId)}}""") },
-            onFailure = { error(Response.Status.INTERNAL_ERROR, """{"error":${json(it.message ?: "takeover failed")}}""") },
-        )
-    }
+    // tl2372: handleTakeover 已删除（接管模式全面移除）
 
     /** POST /api/test —— 跑连接诊断（公网两层/路由出口/网络可达/握手），返回逐层结果 */
     private suspend fun handleTest(query: Map<String, String>): Response {

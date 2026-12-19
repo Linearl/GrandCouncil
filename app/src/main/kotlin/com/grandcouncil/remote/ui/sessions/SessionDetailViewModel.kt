@@ -8,14 +8,12 @@ import com.grandcouncil.remote.api.dto.ServeEventKind
 import com.grandcouncil.remote.api.dto.ToolEventDto
 import com.grandcouncil.remote.connection.ConnectionProfile
 import com.grandcouncil.remote.model.AgentType
-import com.grandcouncil.remote.model.HeldBy
 import com.grandcouncil.remote.model.RemoteMessage
 import com.grandcouncil.remote.model.RemoteSession
 import com.grandcouncil.remote.model.Role
 import com.grandcouncil.remote.ui.AppPreferences
 import com.grandcouncil.remote.model.ToolCall
 import com.grandcouncil.remote.model.ToolCallStatus
-import com.grandcouncil.remote.repository.LeasePolicy
 import com.grandcouncil.remote.repository.SessionRepository
 import com.grandcouncil.remote.repository.toRemoteMessage
 import retrofit2.HttpException
@@ -70,12 +68,7 @@ data class SessionDetailUiState(
     val collaborationMode: String = CollaborationMode.NORMAL.wire,
     /** tl2380：goal 档的目标文本（goal 模式专用） */
     val goal: String = "",
-    /** 已主动释放所有权（详情页提示状态） */
-    val ownershipReleased: Boolean = false,
-    /** 「释放所有权」按钮进行中（设备级 /heartbeat release 等待） */
-    val releasingOwnership: Boolean = false,
-    /** 释放所有权的一次性反馈消息（成功/失败；UI 消费后清空） */
-    val releaseMessage: String? = null,
+    // tl2372: 接管模式已全面移除（恒代理），ownershipReleased/releasingOwnership/releaseMessage 已删除
     val error: String? = null,
     /**
      * 操作失败的可见反馈（接管失败 / 发送失败 / 审批模式切换失败等），UI 以持续可见的提示条展示，
@@ -115,18 +108,7 @@ data class SessionDetailUiState(
     val spawnChildBusy: Boolean = false,
     /** 发送后排队提示（§1.3：submit 后 3-5s 无事件） */
     val queued: Boolean = false,
-    /** 「接管」按钮进行中（POST /takeover-session 等待） */
-    val takingOver: Boolean = false,
-    /** 本页内已成功获取所有权。会话快照 heldBy 不会变，界面与发送检查以这个为准（见 isHeldLocally） */
-    val acquiredHere: Boolean = false,
-    /** 正在等待桌面端确认：界面显示「请在电脑上点允许」（见 takeoverWaitingText） */
-    val takingOverNotice: Boolean = false,
-    /** 本次接管走的是强制通道（不等电脑端确认）。按钮文字不提「等待确认」 */
-    val forcingTakeover: Boolean = false,
-    /** 上一次接管因为「电脑端没人确认」失败，通知条上提供了「仍然接管」（见 shouldOfferForceTakeover） */
-    val forceTakeoverOffered: Boolean = false,
-    /** 电脑端已同意接管，但它手上的回合还没让出，正在等服务端完成（见 repository.TakeoverPoll） */
-    val takeoverPending: Boolean = false,
+    // tl2372: 接管模式已全面移除（恒代理），takingOver/acquiredHere/takingOverNotice/forcingTakeover/forceTakeoverOffered/takeoverPending 已删除
     /** GC-22 远程附件：已物化的 @ref（非空=随下条消息发送；内容物化在 PC 端，无手机路径外泄） */
     val attachmentRef: String? = null,
     /** 附件上传中（fail-closed：true 时禁发） */
@@ -140,8 +122,7 @@ data class SessionDetailUiState(
 
     // ---- tl2222 代理模式专属字段 ----
 
-    /** 代理模式（true=GET /tabs + POST /p/<id>/inbox/items + GET /tabs/events；false=直连模式现状） */
-    val desktopProxyMode: Boolean = false,
+    // tl2372: desktopProxyMode 已移除（恒代理，不再需要区分模式）
     /** 代理模式 tab 元数据（GET /tabs 列表项；null=未加载/非代理模式） */
     val tabEntry: com.grandcouncil.remote.api.dto.TabListEntryDto? = null,
     /** 代理模式 activityStatus（thinking|streaming|waiting_confirmation|background_job|paused|error） */
@@ -183,7 +164,7 @@ enum class CollaborationMode(val wire: String, val label: String) {
  * tl2340：会话详情页持有的连接配置是否已「生效性」变更（需要断开重连）。
  *
  * 判据字段=参与请求构造/事件流的全部连接参数（baseUrl/authMode/token/password/projectId/
- * timeoutMs/allowSelfSignedTls/desktopProxyMode）；name/color/type 等纯展示元数据变更不算——
+ * timeoutMs/allowSelfSignedTls）；name/color/type 等纯展示元数据变更不算——
  * 那些不需要重连（ConnectionProfile.copy 的非连接字段）。
  *
  * 纯函数，JVM 可测（破坏即红：漏判一个连接字段=配置改了却不断开重连，回到 tl2340 现场）。
@@ -196,8 +177,7 @@ fun ConnectionProfile.isEffectivelyDifferentFrom(other: ConnectionProfile): Bool
         password != other.password ||
         (projectId ?: "") != (other.projectId ?: "") ||
         timeoutMs != other.timeoutMs ||
-        allowSelfSignedTls != other.allowSelfSignedTls ||
-        desktopProxyMode != other.desktopProxyMode
+        allowSelfSignedTls != other.allowSelfSignedTls
 }
 
 /** tl2340：配置已修改正在重连的提示文案（UI 与 VM 共用单一真相源） */
@@ -248,16 +228,7 @@ class SessionDetailViewModel(
     val uiState: StateFlow<SessionDetailUiState> = _uiState.asStateFlow()
 
     init {
-        // tl2222：代理模式判定（ConnectionProfile 设备级开关）
-        // tl2372：移除接管模式全面代理化——恒代理（忽略 profile.desktopProxyMode 存储值）
-        val isProxyMode = true
-        _uiState.value = _uiState.value.copy(desktopProxyMode = isProxyMode)
-
-        // 收集联网/思考偏好（文档 §2.2 / §3.2 持久化）
-        if (!isProxyMode) {
-            // 直连模式：心跳/租约/接管链（代理模式结构性不启动——心跳/租约/接管 UI 只属于直连模式）
-            startHeartbeat()
-        }
+        // tl2372: 恒代理——无模式判定、无心跳/租约/接管链（全面代理化）
 
         // tl2349: 定时轮询增量消息（透明原则：工作过程中实时看到进展）
         startHistoryPolling()
@@ -358,16 +329,11 @@ class SessionDetailViewModel(
         val gen = ++loadGeneration
         viewModelScope.launch {
             // 保留能力探测结果（任务 540）：load 全量重置不能抹掉入口显隐判定
-            // 保留「本页内的持有状态」（acquiredHere / ownershipReleased）：接管成功后紧接着就会调 load()，
-            // 全量重置会把它抹回去——20261127 第二版实测：接管返回 204 后界面仍只读，就是因为这个。
-            // 这两个字段描述的是「用户在本页做过的操作」，不属于「会话内容」，重新加载内容时不应丢。
-            // tl2222：代理模式保留 desktopProxyMode/tabEntry/activityStatus/inboxDisposition（load 重置不能抹掉模式与 tab 元数据）
+            // tl2222：保留 tabEntry/activityStatus/inboxDisposition（load 重置不能抹掉 tab 元数据）
+            // tl2372: 已移除 acquiredHere/ownershipReleased/desktopProxyMode（接管模式全面移除）
             _uiState.value = SessionDetailUiState(
                 loading = true,
                 childSessionAvailable = _uiState.value.childSessionAvailable,
-                acquiredHere = _uiState.value.acquiredHere,
-                ownershipReleased = _uiState.value.ownershipReleased,
-                desktopProxyMode = _uiState.value.desktopProxyMode,
                 tabEntry = _uiState.value.tabEntry,
                 activityStatus = _uiState.value.activityStatus,
                 inboxDisposition = _uiState.value.inboxDisposition,
@@ -379,37 +345,26 @@ class SessionDetailViewModel(
             if (session == null) {
                 // 草稿模式（新建会话）：无历史，直接就绪
                 _uiState.value = _uiState.value.copy(loading = false)
-            } else if (_uiState.value.desktopProxyMode) {
-                // tl2222 代理模式：正文走 GET /p/<id>/history（tl2163 cursor 增量）
-                loadProxyHistory(gen)
             } else {
-            loadDirectHistory(gen)
-            // 读取当前审批模式（服务端为准）
-            repository.getStatus(profile).onSuccess { status ->
-                _uiState.value = _uiState.value.copy(
-                    approvalMode = status.toolApprovalMode ?: ApprovalMode.ASK.wire,
-                )
-            }
-            // T7 上下文用量（used/window）
-            repository.getContext(profile).onSuccess { (used, window) ->
-                if (window > 0) {
-                    _uiState.value = _uiState.value.copy(contextUsed = used, contextWindow = window)
+                // tl2372: 恒代理——正文走 GET /p/<id>/history（tl2163 cursor 增量）
+                loadProxyHistory(gen)
+                // 读取当前审批模式（服务端为准）
+                repository.getStatus(profile).onSuccess { status ->
+                    _uiState.value = _uiState.value.copy(
+                        approvalMode = status.toolApprovalMode ?: ApprovalMode.ASK.wire,
+                    )
                 }
-            }
+                // T7 上下文用量（used/window）
+                repository.getContext(profile).onSuccess { (used, window) ->
+                    if (window > 0) {
+                        _uiState.value = _uiState.value.copy(contextUsed = used, contextWindow = window)
+                    }
+                }
             }
         }
     }
 
-    /**
-     * tl2329：直连模式增量历史读取（合并语义，增量追加到既有前缀，不覆盖旧消息）。
-     * 与 [loadProxyHistory] 同一套合并逻辑（任务书要求「复用同一套解析与合并逻辑」）。
-     */
-    private suspend fun loadDirectHistory(gen: Int) {
-        val s = session ?: return
-        repository.loadHistoryMerged(profile, s, historyPrefix, historyCursor).let { outcome ->
-            applyHistoryOutcome(outcome, gen, onRetry = { loadDirectHistory(++loadGeneration) })
-        }
-    }
+    // tl2372: loadDirectHistory 已删除（恒代理，不再有直连历史读取路径）
 
     /**
      * tl2329：把 HistoryMessageDto 前缀转成屏幕消息列表（展示过滤 + index 化保证 LazyColumn key 唯一）。
@@ -592,158 +547,13 @@ class SessionDetailViewModel(
         historyPollingJob?.cancel()
         historyPollingJob = null
 
-        // 任务 538 + 702 A②：离开会话统一释放租约（会话级 /release-session 路径已删除）。
-        // G2（tl1854 R5/S2 客户端配套，20261212）：释放带当前会话名——serve 端 releaseDeviceSession
-        // 只摘掉这个会话（多会话并持时不连坐其他会话）；老 serve 忽略 name 走设备级（行为不变）。
-        // 注意本回调是 onCleared（导航退出/Activity 销毁）而非 onStop：仅切后台时 VM 存活、
-        // 心跳协程继续跑，接管链不断（行为矩阵见 repository/LeasePolicy.kt）。
-        // 失败静默：serve 端仍有 90s 过期兜底。
-        kotlinx.coroutines.GlobalScope.launch {
-            repository.releaseDeviceLease(profile, profile.projectId, session?.id)
-        }
+        // tl2372: 移除 releaseDeviceLease（接管模式全面移除，无租约需释放）
         super.onCleared()
     }
 
-    /** 设备租约心跳（间隔见 LeasePolicy.HEARTBEAT_INTERVAL_MS；90s 无心跳 → serve 释放租约）。
-     *  G1（tl1854 R5/S1 会话级互斥守卫的客户端配套，20261212）：心跳是「远程设备正在使用会话」的
-     *  存活信号——serve 端 remoteDeviceHoldsWrite 按前台会话名查心跳覆盖，未持有也发会让 serve
-     *  把该设备记为前台同名会话的占用方，桌面端在该会话上被互斥守卫锁写（手机只是进页面看看，
-     *  电脑却打不了字，直到 90s 过期）。所以只在持有态（本页获取且未交还）发；未持有循环空转零请求。 */
-    fun startHeartbeat() {
-        val s = session ?: return
-        viewModelScope.launch {
-            while (isActive) {
-                if (heldLocally()) {
-                    repository.heartbeat(profile, profile.projectId, s.id)
-                }
-                delay(LeasePolicy.HEARTBEAT_INTERVAL_MS)
-            }
-        }
-    }
+    // tl2372: startHeartbeat/releaseOwnership/clearReleaseMessage/heldLocally 已删除（接管模式全面移除）
 
-    /** 主动释放所有权（显式按钮「交还给电脑」；G2：带会话名走 serve 端会话级释放，见 onCleared 注） */
-    fun releaseOwnership() {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(releasingOwnership = true, releaseMessage = null)
-            repository.releaseDeviceLease(profile, profile.projectId, session?.id)
-                .onSuccess {
-                    _uiState.value = _uiState.value.copy(
-                        releasingOwnership = false,
-                        ownershipReleased = true,
-                        // 已交还：页面内「获取过」的记录同时作废，否则先获取再释放会被判成仍持有
-                        acquiredHere = false,
-                        releaseMessage = "已释放，电脑端可以继续使用这个会话",
-                    )
-                }
-                .onFailure { e ->
-                    _uiState.value = _uiState.value.copy(
-                        releasingOwnership = false,
-                        actionNotice = "释放没有成功：${e.message ?: "未知错误"}",
-                    )
-                }
-        }
-    }
-
-    /** UI 消费完释放反馈后清空（避免重复弹） */
-    fun clearReleaseMessage() {
-        _uiState.value = _uiState.value.copy(releaseMessage = null)
-    }
-
-    /** 本机当前是否持有会话（页面内的获取/释放结果优先于进页面时的快照，见 isHeldLocally） */
-    private fun heldLocally(): Boolean = with(_uiState.value) {
-        isHeldLocally(session?.heldBy, acquiredHere, ownershipReleased)
-    }
-
-    /**
-     * 显式接管会话（「获取所有权」按钮触发；POST /p/<id>/takeover-session）。
-     *
-     * [force]：电脑端没人确认之后，用户在通知条上点了「仍然接管」——走协议里的强制通道，桌面端不弹确认框、
-     * 直接接管，正在跑的回合会被中断（见 [shouldOfferForceTakeover]）。这是桌面端「超时按拒绝处理」
-     * 这一设计缺口在 reasonix 侧修正之前的过渡做法。
-     */
-    fun takeover(force: Boolean = false) {
-        val s = session ?: return
-        if (_uiState.value.takingOver) return
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                takingOver = true,
-                forcingTakeover = force,
-                takeoverPending = false,
-                actionNotice = null,
-                takingOverNotice = true,
-                forceTakeoverOffered = false,
-            )
-            repository.takeoverSession(
-                profile,
-                profile.projectId,
-                s,
-                force,
-                onPending = { _uiState.value = _uiState.value.copy(takeoverPending = true) },
-            )
-                .onSuccess {
-                    // 204 = 已接管（常规：桌面端用户点了允许；强制：桌面端没弹框直接放行）；或 202 之后服务端完成了让出。
-                    // 记下「页面内已获取」，界面据此解锁输入——会话快照 heldBy 不会变，不能靠它（20261127 实测：成功后界面毫无变化）。
-                    _uiState.value = _uiState.value.copy(
-                        takingOver = false,
-                        forcingTakeover = false,
-                        takeoverPending = false,
-                        acquiredHere = true,
-                    )
-                    load()
-                }
-                .onFailure { e ->
-                    // 失败原因走 actionNotice（可见）。原先写 error，而有历史消息时 error 不显示——
-                    // 用户点了「获取所有权」后界面毫无反应（20261127 实测），卡在无法输入。
-                    val body = httpErrorBody(e)
-                    _uiState.value = _uiState.value.copy(
-                        takingOver = false,
-                        forcingTakeover = false,
-                        takeoverPending = false,
-                        actionNotice = takeoverFailureMessage(e, body),
-                        // 「电脑端没人确认」（旧桌面 409）与「等让出超时」（回合没跑完）才提供「仍然接管」；明确被拒绝的不提供
-                        forceTakeoverOffered = !force && shouldOfferForceTakeover(e, body),
-                    )
-                }
-        }
-    }
-
-    /** 显式「接管并发送」按钮路径（任务 36 Phase 0）：接管成功后若输入非空
-     *  连带发送；input 为空则仅完成接管（输入框随后启用）。 */
-    fun takeoverThenSend(text: String) {
-        val s = session ?: return
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                takingOver = true,
-                forcingTakeover = false,
-                takeoverPending = false,
-                actionNotice = null,
-                takingOverNotice = true,
-                forceTakeoverOffered = false,
-            )
-            repository.takeoverSession(profile, profile.projectId, s, onPending = {
-                _uiState.value = _uiState.value.copy(takeoverPending = true)
-            })
-                .onSuccess {
-                    _uiState.value = _uiState.value.copy(takingOver = false, takeoverPending = false, acquiredHere = true)
-                    load()
-                    if (text.isNotBlank()) send(text)
-                }
-                .onFailure { e ->
-                    _uiState.value = _uiState.value.copy(
-                        takingOver = false,
-                        takeoverPending = false,
-                        actionNotice = takeoverFailureMessage(e, httpErrorBody(e)),
-                        // 接管没成功，消息没发出去：文字放回输入框，不让用户白打一遍。
-                        // UI 层在调用前已把输入框清空，靠 restoreInput 回填。
-                        restoreInput = text.takeIf { it.isNotBlank() },
-                    )
-                }
-        }
-    }
-
-    /** 接管失败时服务端给的错误说明（409 的具体原因在里面）；拿不到返回 null */
-    private fun httpErrorBody(e: Throwable): String? =
-        runCatching { (e as? HttpException)?.response()?.errorBody()?.string() }.getOrNull()
+    // tl2372: takeover/takeoverThenSend/httpErrorBody 已删除（接管模式全面移除）
 
     /**
      * 切换工具审批模式（询问 / 自动 / 放行）。
@@ -941,8 +751,7 @@ class SessionDetailViewModel(
 
                     ServeEventKind.REASONING -> {
                         val s = _uiState.value.streaming ?: return@collect
-                        // 观察态（desktop 正在使用，GC 只读）：渲染做 ~1s 时延，跟随 desktop 输出
-                        if (session?.heldBy == HeldBy.OTHER) delay(1000)
+                        // tl2372: 移除 heldBy 时延（接管模式已移除，无观察态/只读态）
                         _uiState.value = _uiState.value.copy(
                             streaming = s.copy(reasoning = s.reasoning + event.text),
                         )
@@ -950,8 +759,7 @@ class SessionDetailViewModel(
 
                     ServeEventKind.TEXT -> {
                         val s = _uiState.value.streaming ?: return@collect
-                        // 观察态（desktop 正在使用，GC 只读）：渲染做 ~1s 时延，跟随 desktop 输出
-                        if (session?.heldBy == HeldBy.OTHER) delay(1000)
+                        // tl2372: 移除 heldBy 时延（接管模式已移除，无观察态/只读态）
                         _uiState.value = _uiState.value.copy(
                             streaming = s.copy(text = s.text + event.text),
                         )
@@ -1207,11 +1015,7 @@ class SessionDetailViewModel(
     /** tl2331：gap/重连后恢复——用 tl2329 历史读取 + 标签状态重新核对（复用已有重连策略，避免重复订阅/追加/无限刷新） */
     private suspend fun reloadAfterGap() {
         val gen = ++loadGeneration
-        if (_uiState.value.desktopProxyMode) {
-            loadProxyHistory(gen)
-        } else {
-            loadDirectHistory(gen)
-        }
+        loadProxyHistory(gen) // tl2372: 恒代理
         loadTabEntryQuiet()
     }
 
@@ -1223,7 +1027,7 @@ class SessionDetailViewModel(
     /**
      * tl2222 代理模式：发送消息走 inbox 通道（POST /p/<id>/inbox/items）。
      * receipt 的 disposition 驱动状态条（「已排队，回合结束后发送」）。
-     * 与直连模式 send() 不同：不需要 heldBy 所有权门（代理模式注入不转移所有权），
+     * 与直连模式 send() 不同：不需要所有权门（代理模式注入不转移所有权），
      * 草稿保持 GC 本地，乐观插入用户消息，失败移除并恢复输入框文本。
      */
     fun sendProxy(text: String): Boolean {
@@ -1409,108 +1213,20 @@ class SessionDetailViewModel(
     }
 
     /**
-     * 发送消息（T5 乐观插入：立即显示用户消息；失败移除并恢复输入框文本）。
+     * 发送消息（tl2372: 恒代理——直接走 sendProxy，直连路径已删除）。
      *
      * 返回 true = 已受理（请求已发出），调用方据此清空输入框；false = 被前置检查拦下，
-     * 消息没发出去，输入框的内容应原样保留（见 [sendPreflight]）。原先 UI 层在调用本函数
-     * 之前就无条件清空输入框，「附件上传中点发送」那一支的文字因此被静默丢弃。
+     * 消息没发出去，输入框的内容应原样保留。
      */
     fun send(text: String): Boolean {
-        // tl2222 代理模式：走 inbox 通道（POST /p/<id>/inbox/items），不需要 heldBy 所有权门
-        if (_uiState.value.desktopProxyMode) {
-            return sendProxy(text)
-        }
-        val raw = text.trim()
-        // 前置检查集中在 sendPreflight（纯函数，有验收矩阵测试）：
-        // 空文本 → 静默拦截；未持有所有权 → 拦截并提示（零网络请求，任务 36：接管只走显式按钮）；
-        // 附件上传中 → 拦截并提示稍候（GC-22 fail-closed）。
-        // 「是否持有」用实时状态（heldLocally），不是进页面时的快照——刚在本页接管成功后要能立刻发。
-        val heldNow = if (heldLocally()) HeldBy.ME else session?.heldBy
-        when (val pre = sendPreflight(raw, heldNow, _uiState.value.attachmentUploading)) {
-            is SendPreflight.Allowed -> Unit
-            is SendPreflight.Blocked -> {
-                if (!pre.silent) {
-                    // 走可见的操作反馈通道，而不是 error——error 只在没有任何消息时才显示，
-                    // 有历史的会话里写进去用户根本看不到。
-                    _uiState.value = _uiState.value.copy(
-                        actionNotice = pre.reason,
-                        restoreInput = if (pre.keepInput) raw else null,
-                    )
-                }
-                return false
-            }
-        }
-        viewModelScope.launch {
-            val st = _uiState.value
-            // 任务 36 Phase 0：send() 不再隐式接管——接管只发生在显式按钮
-            // 路径（takeover() / takeoverThenSend()），本函数直发，serve
-            // 端的占用判定照常给出明确错误。
-            // 联网注入：tl2375 移除联网开关（用户 20261219 判断实际不需要）——恒不注入
-            // GC-22：有已物化附件时 input 头部嵌 @ref（serve @ref 解析+多模态管线）
-            val withRef = st.attachmentRef?.let { "@$it $raw" } ?: raw
-            val input = withRef
-            // 思考档位：非 auto 时先发 /effort 斜杠命令（serve 端拦截，204 后无消息记录）
-            val effort = st.effortLevel
-            if (effort != "auto") {
-                val code = repository.effortCommand(profile, effort)
-                if (code != null && code >= 200 && code < 300) {
-                    // 命令生效
-                } else if (code != null) {
-                    // 500：忙碌或模型不支持；标记不支持（文案含 not configurable）并提示
-                    _uiState.value = _uiState.value.copy(
-                        statusText = "思考档位切换失败（HTTP $code）：任务进行中或服务不支持",
-                    )
-                    if (code == 500 && repository.lastEffortError?.contains("not configurable") == true) {
-                        _uiState.value = _uiState.value.copy(effortUnsupported = true)
-                    }
-                }
-            }
-            val userMsg = RemoteMessage(
-                id = "user-${System.currentTimeMillis()}",
-                role = Role.USER,
-                content = withRef,
-                timestamp = System.currentTimeMillis(),
-            )
-            _uiState.value = _uiState.value.copy(
-                messages = _uiState.value.messages + userMsg,
-                error = null,
-            )
-            // 发送结果 → 状态流转集中在 sendOutcome（纯函数，有测试钉住「失败必须进失败分支」）。
-            // 原先是 runCatching { repository.submit(...) }.onSuccess{}.onFailure{}：submit 返回的是 Result，
-            // 失败时「返回一个失败的 Result」而不抛异常，外层 runCatching 永远成功——服务端回 500/409
-            // 也被当成发送成功，onFailure 里的失败处理全是死代码。
-            // 20261127 实测：代理回 500，界面显示消息已发出并转圈「排队中」。
-            val outcome = sendOutcome(
-                result = repository.submit(profile, input),
-                state = _uiState.value,
-                optimisticMessageId = userMsg.id,
-                rawInput = raw,
-            )
-            _uiState.value = outcome.state
-            if (outcome.accepted) {
-                consumeDraft() // tl2330：发送成功消费草稿（正文+附件已发出）
-                // 排队提示（§1.3）：4s 内无任何 SSE 事件 → 显示「排队中（服务正忙）…」
-                viewModelScope.launch {
-                    kotlinx.coroutines.delay(4000)
-                    if (_uiState.value.running && _uiState.value.streaming?.isEmpty == true &&
-                        _uiState.value.statusText != "开始处理…"
-                    ) {
-                        _uiState.value = _uiState.value.copy(
-                            statusText = "排队中（服务正忙）…",
-                            queued = true,
-                        )
-                    }
-                }
-            }
-        }
-        return true
+        return sendProxy(text) // tl2372: 恒代理，直连 send() 路径已删除
     }
 
     /** UI 消费完操作反馈后清空（避免重复显示） */
     fun clearActionNotice() {
         val cur = _uiState.value
-        if (cur.actionNotice != null || cur.forceTakeoverOffered) {
-            _uiState.value = cur.copy(actionNotice = null, forceTakeoverOffered = false)
+        if (cur.actionNotice != null) {
+            _uiState.value = cur.copy(actionNotice = null)
         }
     }
 
@@ -1529,15 +1245,13 @@ class SessionDetailViewModel(
             running = false,
         )
         viewModelScope.launch {
-            // 断开此前的会话连接：取消 SSE 协程 + 释放旧配置下的租约（失败静默，serve 90s 过期兜底）
+            // 断开此前的会话连接：取消 SSE 协程（tl2372: 无租约需释放，接管模式已移除）
             sseJob?.cancel()
-            runCatching { repository.releaseDeviceLease(profile, profile.projectId, session?.id) }
-            // 重连：切换到新 profile 后重建 SSE + 重载正文（load 保留 acquiredHere 等页面内状态）
+            // 重连：切换到新 profile 后重建 SSE + 重载正文
             profile = newProfile
             sseClient = SseClient.forProfile(newProfile)
-            _uiState.value = _uiState.value.copy(desktopProxyMode = newProfile.desktopProxyMode)
             load()
-            startEventStream(newProfile.desktopProxyMode)
+            startEventStream(true) // tl2372: 恒代理
         }
     }
 
@@ -1699,20 +1413,8 @@ class SessionDetailViewModel(
         }
     }
 
-    /** 中止当前回合（POST /cancel；代理模式走 POST /tabs/<id>/cancel） */
+    /** 中止当前回合（tl2372: 恒代理——走 POST /tabs/<id>/cancel，直连 /cancel 路径已删除） */
     fun cancel() {
-        if (_uiState.value.desktopProxyMode) {
-            cancelProxy()
-            return
-        }
-        viewModelScope.launch {
-            // 原先 runCatching { repository.cancel(profile) } 的结果没被使用：停止失败时没有任何反馈。
-            repository.cancel(profile).fold(
-                onSuccess = { },
-                onFailure = {
-                    _uiState.value = _uiState.value.copy(actionNotice = "停止没有成功，请重试")
-                },
-            )
-        }
+        cancelProxy()
     }
 }

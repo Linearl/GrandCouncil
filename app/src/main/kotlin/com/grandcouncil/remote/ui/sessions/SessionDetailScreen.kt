@@ -126,7 +126,7 @@ import com.grandcouncil.remote.api.dto.ApprovalEventDto
 import com.grandcouncil.remote.connection.ConnectionProfile
 import com.grandcouncil.remote.ui.AppPreferences
 import com.grandcouncil.remote.ui.theme.DensityPreset
-import com.grandcouncil.remote.model.HeldBy
+// tl2372: HeldBy import 已删除（接管模式全面移除）
 import com.grandcouncil.remote.model.RemoteMessage
 import com.grandcouncil.remote.model.RemoteSession
 import com.grandcouncil.remote.model.Role
@@ -218,29 +218,10 @@ fun SessionDetailScreen(
     }
     // 历史消息按 turn 聚合：同一轮多工具过程合并为 ProcessCard（避免逐条平铺）
     val grouped = remember(state.messages) { groupMessages(state.messages) }
-    // tl2222 代理模式：inbox 通道始终可发（不转移所有权，无 heldBy 门）；直连模式按 heldLocally 判定
-    val isProxyMode = state.desktopProxyMode
-    val readOnly = if (isProxyMode) false
-    else session != null && !isHeldLocally(session.heldBy, state.acquiredHere, state.ownershipReleased)
-    // 本机持有（含在本页刚接管成功）；代理模式下恒 false（不显示接管/交还卡片）
-    val heldByMe = if (isProxyMode) false else session != null && !readOnly
-    // 「已在手机上使用 / 交还给电脑」卡片不常驻画面中央（用户 20261127 定）：常挂在中央容易误触，
-    // 所以先在中央显示约 3 秒，然后收拢成右上角（顶栏）的小图标；点图标回到中央，再点一下收起。
-    // 规则见 heldCardCollapsed；只有「本机持有」这一态收拢，「获取所有权」「只读」两张卡片是未持有时的主要入口。
-    var cardCollapsed by remember { mutableStateOf(false) }
-    LaunchedEffect(heldByMe) {
-        if (!heldByMe) {
-            cardCollapsed = false
-        } else {
-            cardCollapsed = heldCardCollapsed(cardCollapsed, HeldCardEvent.HELD)
-            delay(HELD_CARD_AUTO_COLLAPSE_MS)
-            cardCollapsed = heldCardCollapsed(cardCollapsed, HeldCardEvent.AUTO_COLLAPSE)
-        }
-    }
-    val handbackIconDescription =
-        if (cardCollapsed) "已在手机上使用，点开可交还给电脑" else "收起「交还给电脑」"
-    // 正在等待电脑前的用户确认接管。强制通道（「仍然接管」）不等确认，不显示这条提示
-    val waitingDesktopConfirm = state.takingOverNotice && state.takingOver && !state.forcingTakeover
+    // tl2372: 恒代理——无 readOnly/heldByMe/takeover 状态，输入始终可用
+    val readOnly = false
+    val heldByMe = false
+    // tl2372: cardCollapsed/heldCardCollapsed/waitingDesktopConfirm 已删除（接管模式全面移除）
     // 点击消息区空白收起软键盘
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -248,15 +229,7 @@ fun SessionDetailScreen(
     // 每次进入（会话切换/组合重建）强制重新加载，避免旧快照/残留流式状态
     LaunchedEffect(session?.id) { viewModel.load() }
 
-    // 释放所有权反馈：点击「释放所有权」后弹 Toast 告知结果（成功/失败），消费后清空
-    LaunchedEffect(state.releaseMessage) {
-        state.releaseMessage?.let { msg ->
-            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-            viewModel.clearReleaseMessage()
-        }
-    }
-
-    // 操作失败的可见反馈（接管失败 / 发送失败 / 审批模式切换失败）。
+    // 操作失败的可见反馈（发送失败 / 审批模式切换失败）。
     // 用 Snackbar 而不是 Toast：它会停留在输入栏上方直到用户看过（可手动关），
     // 不会像 Toast 那样几秒后自己消失、也不受系统对后台应用 Toast 的限制。
     val actionNoticeHost = remember { SnackbarHostState() }
@@ -264,19 +237,11 @@ fun SessionDetailScreen(
         state.actionNotice?.let { msg ->
             // 先清掉上一条，避免连续失败时排队堆积
             actionNoticeHost.currentSnackbarData?.dismiss()
-            // 接管因「电脑端没人确认」失败时，通知条带一个「仍然接管」：停在屏幕上直到用户选择
-            // （点了动作、划掉或点关闭），不自动消失——它是这种情况下唯一的接管途径
-            val offerForce = state.forceTakeoverOffered
-            val result = actionNoticeHost.showSnackbar(
+            actionNoticeHost.showSnackbar(
                 message = msg,
-                actionLabel = if (offerForce) FORCE_TAKEOVER_ACTION else null,
-                withDismissAction = offerForce,
-                duration = if (offerForce) SnackbarDuration.Indefinite else SnackbarDuration.Long,
+                duration = SnackbarDuration.Long,
             )
             viewModel.clearActionNotice()
-            if (offerForce && result == SnackbarResult.ActionPerformed) {
-                viewModel.takeover(force = true)
-            }
         }
     }
 
@@ -399,7 +364,7 @@ fun SessionDetailScreen(
                     )
                 }
                 // tl2222 代理模式：disposition 驱动的状态条（「已排队，回合结束后发送」）
-                if (isProxyMode && state.inboxDisposition != null && !state.running) {
+                if (state.inboxDisposition != null && !state.running) {
                     val dispositionLabel = when (state.inboxDisposition) {
                         "followup" -> "已排队，回合结束后发送"
                         "immediate" -> "已发送，桌面正在处理…"
@@ -432,44 +397,16 @@ fun SessionDetailScreen(
                         },
                     )
                 }
-                // 等待电脑前的人确认接管：原先这十几秒里按钮只写「获取中…」，
-                // 用户不知道其实需要去电脑上点一下「允许」（20261127 桌面端日志实证）。
-                if (state.takeoverPending) {
-                    // 电脑端已同意、但手上的回合还没让出：这一步不需要任何人操作，换一句提示
-                    Text(
-                        takeoverPendingText(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.tertiaryContainer)
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                    )
-                } else if (waitingDesktopConfirm) {
-                    Text(
-                        takeoverWaitingText(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.tertiaryContainer)
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                    )
-                }
+                // tl2372: takeoverPending/waitingDesktopConfirm 横幅已删除（接管模式全面移除）
                 InputBar(
                     input = input,
                     running = state.running,
-                    // 任务 36 Phase 0：GC 连上默认只读——本机未持有（空闲或
-                    // 电脑端占用）时输入禁用，发送按钮显式「接管并发送」。
+                    // tl2372: 恒代理——无 readOnly/takeoverThenSend 路径
                     readOnly = readOnly,
                     onInput = { setInput(it) },
                     onSend = {
-                        // 受理才清空输入框。被前置检查拦下时（图片上传中 / 未持有所有权），
-                        // 文字留在原地——原来是无条件清空，拦截那几支的文字会被静默丢掉。
-                        // takeoverThenSend 是异步的，接管失败时由 ViewModel 通过 restoreInput 把文字放回来。
-                        if (readOnly) {
-                            viewModel.takeoverThenSend(input)
-                        } else if (viewModel.send(input)) {
+                        // 受理才清空输入框。被前置检查拦下时（图片上传中等），文字留在原地。
+                        if (viewModel.send(input)) {
                             setInput("")
                         }
                     },
@@ -516,39 +453,12 @@ fun SessionDetailScreen(
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            // tl2335：精简底部工具并保留接管入口——紧凑工具行（只读标识/交还/关闭tab/新建/派生/预览/导出）
+            // tl2335：紧凑工具行（关闭tab/新建/派生/预览/导出）——tl2372: 只读标识/交还按钮已删除（接管模式全面移除）
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (readOnly) {
-                    Text(
-                        "🔒 只读",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(end = 8.dp),
-                    )
-                } else if (heldByMe) {
-                    IconButton(
-                        onClick = { cardCollapsed = heldCardCollapsed(cardCollapsed, HeldCardEvent.ICON_TAPPED) },
-                        enabled = !state.releasingOwnership,
-                        modifier = Modifier.semantics { contentDescription = handbackIconDescription },
-                    ) {
-                        Box(
-                            Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (cardCollapsed) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.primary,
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("📱", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
-                if (isProxyMode && state.tabEntry?.remoteOpened == true) {
+                if (state.tabEntry?.remoteOpened == true) {
                     IconButton(
                         onClick = {
                             viewModel.closeRemoteTab { success ->
@@ -646,20 +556,7 @@ fun SessionDetailScreen(
                     }
                 }
             }
-            // 只在「电脑端正在使用」时显示这条说明（实时判断）。空闲会话不显示——
-            // 页面中央已有「获取所有权」入口，两边重复；文案也不再写「显式点击/系统不会夺取」这类实现口吻。
-            if (readOnly && session?.heldBy == HeldBy.OTHER && !state.acquiredHere) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        "电脑端正在使用这个会话，手机上暂时只能查看。",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    )
-                }
-            }
+            // tl2372: 桌面使用中只读态横幅已删除（接管模式全面移除，恒代理无只读态）
             when {
                 state.loading -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -785,79 +682,7 @@ fun SessionDetailScreen(
                                 Text("↓")
                             }
                         }
-                        // 中心所有权卡片：本机未持有→「获取所有权」；本机已持有→「释放所有权」。
-                        // 任务 36：接管只走显式按钮，send() 不隐式获取。释放后隐藏。
-                        // 20261127 只改了判断依据：原先是「非已释放就显示」并读进页面时的会话快照，
-                        // 接管成功后快照不变，卡片内容和输入框都不会变（实测）。现在「是否已持有」
-                        // 用页面内的实时结果（readOnly）。
-                        // 卡片本身整卡可点是否保留，属于设计调整（见问题文档 1b），这里不动。
-                        // 卡片的收拢状态（cardCollapsed）与小图标都在顶栏，定义见 readOnly 附近。
-                        // tl2222 代理模式：接管/交还卡片隐藏（代理模式不转移所有权，inbox 通道始终可发）
-                        if (!isProxyMode && !state.ownershipReleased && session != null) {
-                            val isHeldByMe = heldByMe
-                            val isOther = !isHeldByMe && session.heldBy == HeldBy.OTHER && !state.acquiredHere
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                // 用全限定名：外层是 Column，不限定的话会解析到 ColumnScope 的同名扩展而编译不过
-                                androidx.compose.animation.AnimatedVisibility(
-                                    visible = !isHeldByMe || !cardCollapsed,
-                                    enter = fadeIn(animationSpec = tween(160)) +
-                                        scaleIn(initialScale = 0.92f, animationSpec = tween(160)),
-                                    exit = fadeOut(animationSpec = tween(120)) +
-                                        scaleOut(targetScale = 0.92f, animationSpec = tween(120)),
-                                ) {
-                                    Card(
-                                        onClick = {
-                                            if (isHeldByMe) viewModel.releaseOwnership()
-                                            else viewModel.takeover()
-                                        },
-                                        modifier = Modifier.padding(24.dp),
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        ),
-                                        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
-                                    ) {
-                                        Column(
-                                            Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                        ) {
-                                            Text(
-                                                if (isOther) "🔒 只读查看（电脑端使用中）"
-                                                else if (isHeldByMe) "✓ 已在手机上使用"
-                                                else "🔓 空闲会话",
-                                                style = MaterialTheme.typography.titleSmall,
-                                            )
-                                            Text(
-                                                if (isOther) "电脑端正在使用这个会话。点下方按钮，并在电脑上点「允许」后即可在手机上输入"
-                                                else if (isHeldByMe) "点按钮可交还给电脑端"
-                                                else "这个会话现在没人使用。点下方按钮后即可在手机上输入",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.padding(top = 4.dp),
-                                            )
-                                            Spacer(Modifier.height(12.dp))
-                                            Button(
-                                                onClick = {
-                                                    if (isHeldByMe) viewModel.releaseOwnership()
-                                                    else viewModel.takeover()
-                                                },
-                                                enabled = !state.takingOver && !state.releasingOwnership,
-                                            ) {
-                                                Text(
-                                                    when {
-                                                        state.forcingTakeover -> forceTakeoverInProgressText()
-                                                        state.takeoverPending -> "正在等电脑让出…"
-                                                        state.takingOver -> "正在等待电脑确认…"
-                                                        state.releasingOwnership -> "交还中…"
-                                                        isHeldByMe -> "交还给电脑"
-                                                        else -> "获取所有权"
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        // tl2372: 中心所有权卡片已删除（接管模式全面移除，恒代理无所有权转移）
                     }
                 }
             }

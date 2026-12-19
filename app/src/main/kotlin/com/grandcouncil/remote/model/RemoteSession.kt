@@ -12,8 +12,7 @@ enum class AgentType(val label: String) {
 /**
  * 远端会话（agent 无关模型，UI/Repository 层只见此模型）。
  *
- * 会话所有权语义：单 writer lease——
- * App 与桌面版不能同时写同一会话；heldBy=OTHER 时只能只读查看。
+ * tl2372: 接管模式全面移除——heldBy/HeldBy 字段已删除（恒代理，无所有权竞争）。
  */
 data class RemoteSession(
     /** 会话名（serve 返回的 name，无 .jsonl 后缀），作为稳定 id */
@@ -21,8 +20,6 @@ data class RemoteSession(
     val title: String,
     val turns: Int,
     val isCurrent: Boolean,
-    /** lease 归属：ME（本 serve）/OTHER（桌面版等其他进程）/FREE（空闲） */
-    val heldBy: HeldBy,
     /** 来源 agent */
     val agent: AgentType,
     /** serve 返回的会话文件路径（调试/未来操作备用） */
@@ -34,5 +31,3 @@ data class RemoteSession(
     /** 桌面标签来源："manual"/"auto"；显示时 manual 优先 */
     val desktopLabelSource: String = "",
 )
-
-enum class HeldBy { ME, OTHER, FREE }

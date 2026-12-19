@@ -83,7 +83,7 @@ import com.grandcouncil.remote.R
 import com.grandcouncil.remote.api.dto.ProjectEntryDto
 import com.grandcouncil.remote.connection.ConnectionProfile
 import com.grandcouncil.remote.connection.ConnectionStore
-import com.grandcouncil.remote.model.HeldBy
+// tl2372: HeldBy import 已删除（接管模式全面移除）
 import com.grandcouncil.remote.repository.SessionRepository
 import com.grandcouncil.remote.ui.AppPreferences
 import com.grandcouncil.remote.ui.theme.DensityPreset
@@ -1412,43 +1412,7 @@ private fun SessionItem(
                         if (isFavorite) {
                             Text("★", color = MaterialTheme.colorScheme.tertiary)
                         }
-                        if (session.heldBy == HeldBy.OTHER) {
-                            // desktop 正在使用（工作态）：呼吸动画锁图标，更醒目
-                            val breath = rememberInfiniteTransition(label = "heldByOther")
-                            val pulseAlpha by breath.animateFloat(
-                                initialValue = 0.35f,
-                                targetValue = 1f,
-                                animationSpec = infiniteRepeatable(
-                                    animation = tween(700),
-                                    repeatMode = RepeatMode.Reverse,
-                                ),
-                                label = "pulseAlpha",
-                            )
-                            val pulseScale by breath.animateFloat(
-                                initialValue = 0.85f,
-                                targetValue = 1.1f,
-                                animationSpec = infiniteRepeatable(
-                                    animation = tween(700),
-                                    repeatMode = RepeatMode.Reverse,
-                                ),
-                                label = "pulseScale",
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .padding(start = 4.dp)
-                                    .graphicsLayer {
-                                        scaleX = pulseScale
-                                        scaleY = pulseScale
-                                        alpha = pulseAlpha
-                                    },
-                            ) {
-                                Icon(
-                                    Icons.Filled.Lock,
-                                    contentDescription = "桌面使用中（只读）",
-                                    tint = MaterialTheme.colorScheme.tertiary,
-                                )
-                            }
-                        }
+                        // tl2372: heldBy OTHER 锁图标已删除（接管模式全面移除，无所有权竞争）
                     }
                 }
             }

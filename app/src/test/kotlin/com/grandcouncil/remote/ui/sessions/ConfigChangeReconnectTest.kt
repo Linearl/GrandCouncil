@@ -21,7 +21,6 @@ class ConfigChangeReconnectTest {
         authMode = AuthMode.TOKEN,
         token = "tok-1",
         timeoutMs = 20_000L,
-        desktopProxyMode = true,
     )
 
     @Test
@@ -44,10 +43,7 @@ class ConfigChangeReconnectTest {
         assertTrue(base().isEffectivelyDifferentFrom(base().copy(authMode = AuthMode.NONE)))
     }
 
-    @Test
-    fun `改 desktopProxyMode——触发重连（数据流切换）`() {
-        assertTrue(base().isEffectivelyDifferentFrom(base().copy(desktopProxyMode = false)))
-    }
+    // tl2372: desktopProxyMode 测试已删除（恒代理，字段已移除）
 
     @Test
     fun `改 projectId——触发重连（路由前缀变）`() {

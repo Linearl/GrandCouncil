@@ -3,7 +3,7 @@ package com.grandcouncil.remote.agent
 import com.grandcouncil.remote.api.ReasonixApi
 import com.grandcouncil.remote.api.dto.HistoryMessageDto
 import com.grandcouncil.remote.model.AgentType
-import com.grandcouncil.remote.model.HeldBy
+// tl2372: HeldBy import 已删除（接管模式全面移除）
 import com.grandcouncil.remote.model.RemoteMessage
 import com.grandcouncil.remote.model.RemoteSession
 import com.grandcouncil.remote.model.Role
@@ -47,9 +47,7 @@ class ReasonixAdapter(
     override fun supports(feature: Feature): Boolean = when (feature) {
         Feature.STREAMING, Feature.APPROVAL, Feature.MODELS, Feature.CONTEXT,
         Feature.DELETE_SESSION, Feature.NEW_SESSION, Feature.EXPORT -> true
-        // serve 已具备 /takeover-session（fork 合入 #8749）；任务 538：GC 侧释放统一走
-        // 设备级 /heartbeat release，/release-session 已从 GC 删除
-        Feature.TAKEOVER -> true
+        // tl2372: Feature.TAKEOVER 已删除（接管模式全面移除，GC 端不再消费接管）
     }
 
     override suspend fun listSessions(): List<RemoteSession> =
@@ -59,11 +57,7 @@ class ReasonixAdapter(
                 title = dto.title?.takeIf { it.isNotBlank() } ?: dto.name,
                 turns = dto.turns ?: 0,
                 isCurrent = dto.current ?: false,
-                heldBy = when (dto.heldBy) {
-                    "me" -> HeldBy.ME
-                    "other" -> HeldBy.OTHER
-                    else -> HeldBy.FREE
-                },
+                // tl2372: heldBy 字段已删除（接管模式全面移除）
                 agent = AgentType.REASONIX,
                 path = dto.path,
                 group = dto.group ?: "",

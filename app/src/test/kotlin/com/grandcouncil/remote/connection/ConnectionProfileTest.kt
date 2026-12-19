@@ -189,35 +189,7 @@ class ConnectionProfileTest {
         assertEquals(deduped.size, deduped.map { it.id }.distinct().size)
     }
 
-    // ---- tl2222 代理模式开关 ----
-
-    @Test
-    fun `代理模式默认开启`() {
-        val p = profile("http://a:1")
-        assertTrue(p.desktopProxyMode)
-    }
-
-    @Test
-    fun `代理模式可关闭`() {
-        val p = profile("http://a:1").copy(desktopProxyMode = false)
-        assertFalse(p.desktopProxyMode)
-    }
-
-    @Test
-    fun `旧配置无desktopProxyMode字段反序列化默认为true`() {
-        // 旧配置 JSON 无 desktopProxyMode 字段（@Serializable 默认值向后兼容）
-        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-        val old = """{"id":"conn-1","name":"old","baseUrl":"http://a:1","agentType":"REASONIX","authMode":"NONE","token":"","password":"","color":"","timeoutMs":20000,"allowSelfSignedTls":false}"""
-        val p = json.decodeFromString(ConnectionProfile.serializer(), old)
-        assertTrue(p.desktopProxyMode) // 默认 true（代理模式）
-    }
-
-    @Test
-    fun `代理模式不影响身份键`() {
-        val a = profile("http://a:1").copy(desktopProxyMode = true)
-        val b = profile("http://a:1").copy(desktopProxyMode = false)
-        assertEquals(a.identityKey(), b.identityKey()) // 身份键只看 URL，不看模式
-    }
+    // tl2372: desktopProxyMode 开关测试已删除（恒代理，字段已移除）
 
     // ---- tl2327：网关根 base（根级端点 /tabs* 用，不带 /p/<projectId>/ 前缀）----
 

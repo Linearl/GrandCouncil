@@ -3,7 +3,7 @@ package com.grandcouncil.remote.ui.sessions
 import com.grandcouncil.remote.connection.AuthMode
 import com.grandcouncil.remote.connection.ConnectionProfile
 import com.grandcouncil.remote.model.AgentType
-import com.grandcouncil.remote.model.HeldBy
+
 import com.grandcouncil.remote.model.RemoteSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -36,7 +36,6 @@ class ChatDraftStoreTest {
         title = "同名会话",
         turns = 0,
         isCurrent = false,
-        heldBy = HeldBy.FREE,
         agent = AgentType.REASONIX,
         path = path,
     )

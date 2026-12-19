@@ -5,7 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.grandcouncil.remote.connection.ConnectionProfile
 import com.grandcouncil.remote.connection.ConnectionStore
 import com.grandcouncil.remote.api.dto.ProjectEntryDto
-import com.grandcouncil.remote.model.HeldBy
+// tl2372: HeldBy import 已删除（接管模式全面移除）
 import com.grandcouncil.remote.model.RemoteSession
 import com.grandcouncil.remote.repository.SessionRepository
 import com.grandcouncil.remote.ui.AppPreferences
@@ -97,7 +97,7 @@ data class SessionListUiState(
 
     // ---- tl2222 代理模式专属字段 ----
 
-    /** 代理模式 profileId 集合（desktopProxyMode=true 的连接） */
+    /** 代理模式 profileId 集合（tl2372: 恒代理，所有 profile 都是代理模式） */
     val proxyProfileIds: Set<String> = emptySet(),
     /** profileId → GET /tabs 列表（代理模式数据源，桌面已开 tab 视图） */
     val tabsByProfile: Map<String, List<com.grandcouncil.remote.api.dto.TabListEntryDto>> = emptyMap(),
@@ -151,11 +151,11 @@ data class SessionListUiState(
         "${item.profile.id}:${item.session.id}" in favorites
 
     /**
-     * tl2332：找到会话对应的桌面 tab（代理模式事实源）。直连会话返回 null。
+     * tl2332：找到会话对应的桌面 tab（代理模式事实源）。
      * 连接/项目/会话匹配按 tl2330 身份（避免同名标签误关联）。
+     * tl2372: 恒代理——不再判断 desktopProxyMode，始终查 tabs。
      */
     private fun tabFor(item: AggregatedSession): com.grandcouncil.remote.api.dto.TabListEntryDto? {
-        if (!item.profile.desktopProxyMode) return null
         val tabs = tabsByProfile[item.profile.id] ?: return null
         return tabs.firstOrNull { it.sessionName == item.session.id || it.sessionPath == item.session.path }
     }
@@ -178,8 +178,8 @@ data class SessionListUiState(
             tab != null && (tab.phase == "failed" || tab.activityStatus == "error")
         }
         SessionFilter.RUNNING, SessionFilter.PENDING -> {
-            // 代理通道有事实信号；直连仅 RUNNING 可证实（heldBy/isCurrent 不等于运行/待审批）
-            aggregated.any { it.profile.desktopProxyMode } || filter == SessionFilter.RUNNING
+            // tl2372: 恒代理——代理通道有事实信号，始终可用
+            true
         }
     }
 
@@ -378,25 +378,16 @@ class SessionListViewModel(
         val target = _uiState.value.deviceFilter
             ?.let { id -> profiles.firstOrNull { it.id == id } }
             ?: profiles.firstOrNull() ?: return
-        if (target.desktopProxyMode) {
-            // 代理模式：POST /tabs/open 在选定项目新建桌面标签（返回真实 tabId）
-            // tl2373 扩：项目归属 = 当前展开的项目（expandedProject），而非第一个项目（避免总建到 Global）
-            val expandedKey = _uiState.value.expandedProject
-            val projectId = expandedKey?.split(":", limit = 2)?.getOrNull(1)
-                ?: _uiState.value.projectsByProfile[target.id]?.firstOrNull()?.id
-            openRemoteTab(target.id, scope = if (projectId == null) "global" else "project", projectId = projectId) { result ->
-                result.onSuccess { tab ->
-                    refresh() // 刷新 tab 列表并去重（openRemoteTab 已 refresh，这里确保列表数据源一致）
-                    // tl2373：把新建的 tab 传出去，UI 进入真实会话（非草稿态）
-                    onCreated(target, tab)
-                }
-            }
-        } else {
-            viewModelScope.launch {
-                repository.newSession(target).onSuccess {
-                    refresh()
-                    onCreated(target, null)
-                }
+        // tl2372: 恒代理——POST /tabs/open 在选定项目新建桌面标签（返回真实 tabId）
+        // tl2373 扩：项目归属 = 当前展开的项目（expandedProject），而非第一个项目（避免总建到 Global）
+        val expandedKey = _uiState.value.expandedProject
+        val projectId = expandedKey?.split(":", limit = 2)?.getOrNull(1)
+            ?: _uiState.value.projectsByProfile[target.id]?.firstOrNull()?.id
+        openRemoteTab(target.id, scope = if (projectId == null) "global" else "project", projectId = projectId) { result ->
+            result.onSuccess { tab ->
+                refresh() // 刷新 tab 列表并去重（openRemoteTab 已 refresh，这里确保列表数据源一致）
+                // tl2373：把新建的 tab 传出去，UI 进入真实会话（非草稿态）
+                onCreated(target, tab)
             }
         }
     }
@@ -490,8 +481,8 @@ class SessionListViewModel(
             _uiState.value = _uiState.value.copy(loading = false, refreshing = false)
             return
         }
-        // tl2222：代理模式 profile 集合（desktopProxyMode=true 的连接）
-        val proxyIds = profiles.filter { it.desktopProxyMode }.map { it.id }.toSet()
+        // tl2372: 恒代理——所有 profile 都是代理模式
+        val proxyIds = profiles.map { it.id }.toSet()
         _uiState.value = _uiState.value.copy(proxyProfileIds = proxyIds)
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(
@@ -504,8 +495,8 @@ class SessionListViewModel(
                     async {
                         val projectsResult = repository.listProjects(profile)
                         val statusResult = repository.getStatus(profile)
-                        // tl2222：代理模式加载 GET /tabs（桌面已开 tab 视图）
-                        val tabsResult = if (profile.desktopProxyMode) repository.listTabs(profile) else null
+                        // tl2372: 恒代理——始终加载 GET /tabs（桌面已开 tab 视图）
+                        val tabsResult = repository.listTabs(profile)
                         Triple(profile, projectsResult to statusResult, tabsResult)
                     }
                 }
@@ -556,7 +547,9 @@ class SessionListViewModel(
         }
     }
 
-    /** 懒加载某个项目的会话列表（点项目才拉；只读取列表，不接管） */
+    /**
+     * 懒加载某个项目的会话列表（点项目才拉；只读取列表，不接管）。
+     */
     fun loadProjectSessions(profileId: String, projectId: String) {
         val profile = _uiState.value.profiles.firstOrNull { it.id == profileId } ?: return
         // 先解开盖在这个项目上的收起状态（未运行的那一行、收起的分组），再谈展开
@@ -570,12 +563,6 @@ class SessionListViewModel(
             UiStateStore.saveExpandedProject(appContext, key)  // tl2364 持久化
             return
         }
-        // D9（20261127 修订）：实例未运行时也照常发请求。网关对已停止的项目是按需启动的——
-        // 这个请求会让电脑先把实例拉起来再应答（internal/servepool/gateway.go handleProxy →
-        // Manager.Open），第一个请求要等冷启动，通常半分钟左右。早先的写法是「未运行就不发请求」，
-        // 结果手机上再没有别的途径能启动一个已停止的项目，等于砍掉了一项能力，已改回。
-        // 这里只记下「发请求时项目还没运行」，让展开区把这段等待解释清楚（Screen 的 startingProjects）。
-        // 判断放在这里（所有「点开项目」路径的汇聚点），搜索结果里点项目也走这里，不会漏。
         val starting = isProjectNotRunning(profileId, projectId)
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(
@@ -594,8 +581,7 @@ class SessionListViewModel(
                     )
                 }
                 .onFailure { e ->
-                    // 失败 ≠ 无会话：记录到 projectErrors，UI 区分显示「加载失败」与「暂无会话」。
-                    // 等电脑启动时失败：多半是冷启动没能在 45 秒内就绪，按这个情形给说法，不透出异常原文。
+                    // 失败 != 无会话：记录到 projectErrors，UI 区分显示「加载失败」与「暂无会话」。
                     _uiState.value = _uiState.value.copy(
                         projectErrors = _uiState.value.projectErrors +
                             (key to if (starting) projectStartFailureText(e.message) else (e.message ?: "加载会话失败")),
