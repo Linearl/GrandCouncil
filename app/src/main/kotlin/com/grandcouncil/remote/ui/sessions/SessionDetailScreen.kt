@@ -2020,7 +2020,8 @@ private fun EffortSheet(
     onDismiss: () -> Unit,
 ) {
     // tl2375：levels 按当前模型动态（entry.effort.levels，auto 先行）；空则回退默认档位
-    val effectiveLevels = if (levels.isEmpty()) listOf("auto") else levels
+    // tl2381 稳定性：兜底防 crash——levels 空/单元素时 Slider steps 负值崩溃，改用 coerceAtLeast(0)+单元素直显
+    val effectiveLevels = if (levels.isEmpty()) listOf("auto") else levels.distinct()
     val labels = mapOf(
         "disabled" to "关闭",
         "auto" to "自动",
@@ -2049,7 +2050,7 @@ private fun EffortSheet(
             Spacer(Modifier.height(18.dp))
             // 当前档位名（选中高亮）
             Text(
-                labels[effectiveLevels[sliderIndex]] ?: "",
+                labels[effectiveLevels[sliderIndex.coerceIn(effectiveLevels.indices)]] ?: "",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.fillMaxWidth(),
@@ -2057,12 +2058,14 @@ private fun EffortSheet(
             )
             Spacer(Modifier.height(6.dp))
             // 滑杆：拖动即时预览，松手吸附并生效
+            // tl2381 稳定性：steps 负值会 crash（size=1 时 steps=-1），coerceAtLeast(0) 兜底；
+            // 单元素（size=1）时滑杆无意义但也不该崩，靠 valueRange=0..0 + steps=0 自然退化
             Slider(
                 value = sliderIndex.toFloat(),
                 onValueChange = { sliderIndex = it.roundToInt() },
-                onValueChangeFinished = { onSelect(effectiveLevels[sliderIndex]) },
-                valueRange = 0f..(effectiveLevels.size - 1).toFloat(),
-                steps = effectiveLevels.size - 2,
+                onValueChangeFinished = { onSelect(effectiveLevels[sliderIndex.coerceIn(effectiveLevels.indices)]) },
+                valueRange = 0f..(effectiveLevels.size - 1).coerceAtLeast(1).toFloat(),
+                steps = (effectiveLevels.size - 2).coerceAtLeast(0),
             )
             Spacer(Modifier.height(4.dp))
             // 刻度行：每档一列，点击直接生效，与滑杆双向同步
