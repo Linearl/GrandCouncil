@@ -773,9 +773,18 @@ class SessionDetailViewModel(
             mode == CollaborationMode.PLAN -> "plan"
             else -> "normal"
         }
+        // tl2380 同投口径终版（rx tl2382 回执）：
+        // - goal 空 + autopilot → goal 不清（保持 previousGoal，与 normal/plan/goal 空 goal 清空不同）
+        // - goal 非空 + autopilot → goal 落盘（goalText）
+        // - normal/plan/goal：空 goal 清空，非空落盘
+        val newGoal = when {
+            autopilot && goalText.isBlank() -> previousGoal  // autopilot 空 goal 不清
+            mode == CollaborationMode.GOAL || autopilot -> goalText  // goal 档或 autopilot 非空 → 落盘
+            else -> ""  // normal/plan 空 goal 清空
+        }
         _uiState.value = _uiState.value.copy(
             collaborationMode = wire,
-            goal = if (mode == CollaborationMode.GOAL || autopilot) goalText else previousGoal,
+            goal = newGoal,
             actionNotice = null,
         )
         viewModelScope.launch {
@@ -783,7 +792,7 @@ class SessionDetailViewModel(
                 profile,
                 collaborationMode = wire,
                 toolApprovalMode = _uiState.value.approvalMode ?: ApprovalMode.ASK.wire,
-                goal = goalText,
+                goal = newGoal,
             ).onFailure {
                 // 回滚
                 if (_uiState.value.collaborationMode == wire) {
