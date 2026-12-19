@@ -373,7 +373,7 @@ class SessionListViewModel(
      * tl2332：通道分流——代理在选定项目调用一次 POST /tabs/open，用返回的真实标识选中、刷新去重；
      * 直连沿用原有 POST /new 新建逻辑。
      */
-    fun newSession(onCreated: (ConnectionProfile) -> Unit = {}) {
+    fun newSession(onCreated: (ConnectionProfile, com.grandcouncil.remote.api.dto.TabListEntryDto?) -> Unit = { _, _ -> }) {
         val profiles = _uiState.value.profiles
         val target = _uiState.value.deviceFilter
             ?.let { id -> profiles.firstOrNull { it.id == id } }
@@ -384,16 +384,17 @@ class SessionListViewModel(
                 _uiState.value.projectsByProfile[target.id]?.firstOrNull()?.id
             }
             openRemoteTab(target.id, scope = if (projectId == null) "global" else "project", projectId = projectId) { result ->
-                result.onSuccess {
+                result.onSuccess { tab ->
                     refresh() // 刷新 tab 列表并去重（openRemoteTab 已 refresh，这里确保列表数据源一致）
-                    onCreated(target)
+                    // tl2373：把新建的 tab 传出去，UI 进入真实会话（非草稿态）
+                    onCreated(target, tab)
                 }
             }
         } else {
             viewModelScope.launch {
                 repository.newSession(target).onSuccess {
                     refresh()
-                    onCreated(target)
+                    onCreated(target, null)
                 }
             }
         }

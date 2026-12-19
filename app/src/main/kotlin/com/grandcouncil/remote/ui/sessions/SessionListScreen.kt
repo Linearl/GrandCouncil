@@ -103,7 +103,7 @@ import kotlin.math.roundToInt
 fun SessionDrawerContent(
     onSelectSession: (AggregatedSession) -> Unit,
     onOpenConfig: () -> Unit,
-    onNewSessionCreated: (ConnectionProfile) -> Unit = {},
+    onNewSessionCreated: (ConnectionProfile, com.grandcouncil.remote.api.dto.TabListEntryDto?) -> Unit = { _, _ -> },
     viewModel: SessionListViewModel = viewModel(
         factory = SessionListViewModelFactory(LocalContext.current.applicationContext),
     ),
@@ -135,7 +135,7 @@ fun SessionDrawerContent(
                     // 任务 540 路线 B：zcode 同款——先选设备与 workspace 再创建
                     newSessionDialogOpen = true
                 } else {
-                    viewModel.newSession { profile -> onNewSessionCreated(profile) }
+                    viewModel.newSession { profile, tab -> onNewSessionCreated(profile, tab) }
                 }
             },
             refreshing = state.refreshing,
@@ -402,7 +402,7 @@ private fun NewSessionDialog(
     viewModel: SessionListViewModel,
     onDismiss: () -> Unit,
     onOpened: (AggregatedSession) -> Unit,
-    onDraft: (ConnectionProfile) -> Unit,
+    onDraft: (ConnectionProfile, com.grandcouncil.remote.api.dto.TabListEntryDto?) -> Unit,
 ) {
     // 目标设备：设备筛选优先，否则第一个连接（与既有「＋ 新建」一致）
     var profileId by remember {
@@ -502,7 +502,7 @@ private fun NewSessionDialog(
                                         onOpened(created)
                                     } else {
                                         // 未定位到（列表刷新滞后）：落草稿，会话稍后在列表可见
-                                        onDraft(p.copy(projectId = selectedProjectId))
+                                        onDraft(p.copy(projectId = selectedProjectId), null)  // tl2373: workspace 新建走草稿（createSessionInWorkspace 无 tab）
                                     }
                                 },
                                 onFailure = { e -> errorText = newSessionErrorText(e) },

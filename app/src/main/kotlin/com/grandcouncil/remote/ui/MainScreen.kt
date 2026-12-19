@@ -48,6 +48,8 @@ import com.grandcouncil.remote.connection.ConnectionProfile
 import com.grandcouncil.remote.connection.ConnectionStore
 import com.grandcouncil.remote.connection.SessionKeepAliveService
 import com.grandcouncil.remote.model.RemoteSession
+import com.grandcouncil.remote.model.HeldBy
+import com.grandcouncil.remote.model.AgentType
 import com.grandcouncil.remote.repository.SessionRepository
 import com.grandcouncil.remote.ui.sessions.AggregatedSession
 import com.grandcouncil.remote.ui.sessions.SessionDetailScreen
@@ -329,11 +331,28 @@ fun MainScreen(
                         section = MainSection.CONFIG
                         scope.launch { drawerState.close() }
                     },
-                    onNewSessionCreated = { profile ->
-                        selectedSession = null
-                        draftProfile = profile
-                        section = MainSection.CHAT
-                        rememberPosition(profile, null)
+                    onNewSessionCreated = { profile, tab ->
+                        // tl2373：代理模式新建有 tab → 进真实会话（非草稿，草稿代理模式无法加载）；无 tab=直连草稿
+                        if (tab != null) {
+                            val session = RemoteSession(
+                                id = tab.sessionName ?: tab.tabId,
+                                title = tab.title.ifBlank { tab.desktopLabel.ifBlank { "新会话" } },
+                                turns = 0,
+                                isCurrent = true,
+                                heldBy = HeldBy.FREE,
+                                agent = com.grandcouncil.remote.model.AgentType.REASONIX,
+                                path = tab.sessionPath ?: "",
+                            )
+                            selectedSession = AggregatedSession(session, profile, tab.projectId)
+                            draftProfile = null
+                            section = MainSection.CHAT
+                            rememberPosition(profile, session.id, tab.projectId)
+                        } else {
+                            selectedSession = null
+                            draftProfile = profile
+                            section = MainSection.CHAT
+                            rememberPosition(profile, null)
+                        }
                         scope.launch { drawerState.close() }
                     },
                 )
