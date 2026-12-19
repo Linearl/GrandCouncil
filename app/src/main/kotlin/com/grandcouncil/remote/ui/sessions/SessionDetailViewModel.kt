@@ -351,6 +351,8 @@ class SessionDetailViewModel(
                 approvalSubmitting = _uiState.value.approvalSubmitting,
                 approvalRetryable = _uiState.value.approvalRetryable,
             )
+            // tl2353 修复：填充可用模型列表（之前 availableModels 恒空，模型菜单点开无项=「没反应」）
+            loadAvailableModels()
             if (session == null) {
                 // 草稿模式（新建会话）：无历史，直接就绪
                 _uiState.value = _uiState.value.copy(loading = false)
@@ -743,7 +745,29 @@ class SessionDetailViewModel(
         }
     }
 
-    /** tl2353: 切换模型 */
+    /** tl2353 修复：加载可用模型列表（GET /models），填充 availableModels + 标注当前模型 */
+    private suspend fun loadAvailableModels() {
+        repository.models(profile).onSuccess { entries ->
+            val options = entries.filter { it.active }.map { entry ->
+                ModelOption(
+                    id = entry.ref,
+                    name = entry.model.ifBlank { entry.ref },
+                    description = entry.provider,
+                )
+            }
+            val current = entries.firstOrNull { it.default }?.ref
+                ?: entries.firstOrNull()?.ref
+                ?: _uiState.value.currentModel
+            _uiState.value = _uiState.value.copy(
+                availableModels = options,
+                currentModel = current,
+            )
+        }.onFailure {
+            // 拉取失败不阻塞主流程（模型菜单空，但会话可正常用）
+        }
+    }
+
+    /** tl2353: 切换模型（真正切换 switchModel + 本地持久化） */
     fun selectModel(modelId: String) {
         val previous = _uiState.value.currentModel
         _uiState.value = _uiState.value.copy(
@@ -752,19 +776,23 @@ class SessionDetailViewModel(
             actionNotice = null,
         )
         viewModelScope.launch {
-            // 持久化模型选择
-            repository.saveModelSelection(profile, modelId).onFailure {
-                // 回滚
-                if (_uiState.value.currentModel == modelId) {
-                    _uiState.value = _uiState.value.copy(currentModel = previous)
-                }
-                _uiState.value = _uiState.value.copy(
-                    actionNotice = "模型切换失败，已恢复为原来的设置",
-                    modelSwitching = false,
-                )
-            }.onSuccess {
-                _uiState.value = _uiState.value.copy(modelSwitching = false)
-            }
+            // tl2353 修复：真正切换（之前只本地持久化，rx 端没切）
+            repository.switchModel(profile, modelId).fold(
+                onSuccess = {
+                    repository.saveModelSelection(profile, modelId)  // 本地持久化
+                    _uiState.value = _uiState.value.copy(modelSwitching = false)
+                },
+                onFailure = {
+                    // 回滚
+                    if (_uiState.value.currentModel == modelId) {
+                        _uiState.value = _uiState.value.copy(currentModel = previous)
+                    }
+                    _uiState.value = _uiState.value.copy(
+                        actionNotice = "模型切换失败，已恢复为原来的设置",
+                        modelSwitching = false,
+                    )
+                },
+            )
         }
     }
 
