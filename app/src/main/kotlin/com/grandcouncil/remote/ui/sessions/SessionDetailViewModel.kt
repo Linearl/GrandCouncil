@@ -226,7 +226,8 @@ class SessionDetailViewModel(
 
     init {
         // tl2222：代理模式判定（ConnectionProfile 设备级开关）
-        val isProxyMode = profile.desktopProxyMode
+        // tl2372：移除接管模式全面代理化——恒代理（忽略 profile.desktopProxyMode 存储值）
+        val isProxyMode = true
         _uiState.value = _uiState.value.copy(desktopProxyMode = isProxyMode)
 
         // 收集联网/思考偏好（文档 §2.2 / §3.2 持久化）
@@ -261,7 +262,7 @@ class SessionDetailViewModel(
         // tl2330：恢复本会话草稿（输入文字 + 附件状态，按 draftKey 隔离）
         restoreDraft()
         load()
-        startEventStream(profile.desktopProxyMode)
+        startEventStream(true)  // tl2372: 恒代理
     }
 
     /**

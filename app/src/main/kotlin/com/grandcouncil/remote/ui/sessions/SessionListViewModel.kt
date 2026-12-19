@@ -277,6 +277,14 @@ class SessionListViewModel(
                     )
                 } else {
                     refresh()
+                    // tl2371/tl2364 修复：展开态项目补加载会话（重启后 expandedProject 恢复但 sessionsByProject 空，
+                    // 显示「暂无会话」；折叠再展开才加载。这里主动补触发 loadProjectSessions）。
+                    _uiState.value.expandedProject?.let { key ->
+                        val parts = key.split(":", limit = 2)
+                        if (parts.size == 2) {
+                            loadProjectSessions(parts[0], parts[1])
+                        }
+                    }
                 }
             }
         }
