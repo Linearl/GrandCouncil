@@ -178,6 +178,19 @@ data class ModelEntryDto(
     val kind: String? = null,
     val active: Boolean = false,
     val default: Boolean = false,
+    // tl2377/tl2375：effort 候选（键名对齐 rx EffortDomainView，auto 先行恒非 null）
+    val effort: ModelEffortDto? = null,
+)
+
+/** tl2377：models 响应每 entry 的 effort 对象（键集对齐 rx EffortDomainView） */
+@Serializable
+data class ModelEffortDto(
+    /** 是否支持 effort（reasoning_protocol=none 的模型 false + 空 levels） */
+    val supported: Boolean = false,
+    /** effort 候选档位（auto 先行，恒非 null；不会被 honour 的档位不进此列表） */
+    val levels: List<String> = emptyList(),
+    /** 别名折叠（键集对齐 rx EffortDomainView） */
+    val aliasFold: Map<String, String> = emptyMap(),
 )
 
 /** GET /capabilities 响应（任务 540：实验能力经此下发；老 serve 无新字段也能解析） */

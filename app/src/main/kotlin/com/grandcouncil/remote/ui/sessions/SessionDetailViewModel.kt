@@ -101,6 +101,8 @@ data class SessionDetailUiState(
     val effortLevel: String = "auto",
     /** serve 拒绝 /effort（不支持）→ 思考按钮置灰 */
     val effortUnsupported: Boolean = false,
+    /** tl2375：当前模型的 effort 候选档位（entry.effort.levels，auto 先行）；空=未加载 */
+    val effortLevels: List<String> = emptyList(),
     /** 右上角「新建对话」进行中（POST /new 等待） */
     val newSessionBusy: Boolean = false,
     /** serve 能力宣告含 "child-session"（任务 540：serve 实验开关开才显示派生入口；探测失败=false 静默） */
@@ -767,7 +769,7 @@ class SessionDetailViewModel(
         }
     }
 
-    /** tl2353 修复：加载可用模型列表（GET /models），填充 availableModels + 标注当前模型 */
+    /** tl2353 修复：加载可用模型列表（GET /models），填充 availableModels + 标注当前模型 + effort 候选 */
     private suspend fun loadAvailableModels() {
         // tl2374：models 是 serve 项目级端点，代理模式 baseUrl 是根需带 projectId 拼 /p/<id>/
         repository.models(profile, profile.projectId).onSuccess { entries ->
@@ -778,12 +780,20 @@ class SessionDetailViewModel(
                     description = entry.provider,
                 )
             }
-            val current = entries.firstOrNull { it.default }?.ref
-                ?: entries.firstOrNull()?.ref
-                ?: _uiState.value.currentModel
+            val currentEntry = entries.firstOrNull { it.default }
+                ?: entries.firstOrNull()
+            val current = currentEntry?.ref ?: _uiState.value.currentModel
+            // tl2375：当前模型的 effort 候选（entry.effort.levels，auto 先行；supported=false/空=不支持）
+            val effort = currentEntry?.effort
             _uiState.value = _uiState.value.copy(
                 availableModels = options,
                 currentModel = current,
+                effortLevels = if (effort?.supported == true && effort.levels.isNotEmpty()) {
+                    effort.levels
+                } else {
+                    emptyList()  // 不支持 effort → effortLevels 空，UI 置灰
+                },
+                effortUnsupported = effort?.supported != true,
             )
         }.onFailure {
             // 拉取失败不阻塞主流程（模型菜单空，但会话可正常用）

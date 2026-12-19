@@ -504,6 +504,7 @@ fun SessionDetailScreen(
                 if (effortSheetOpen) {
                     EffortSheet(
                         current = state.effortLevel,
+                        levels = state.effortLevels,  // tl2375：按当前模型动态候选
                         onSelect = { level ->
                             viewModel.setEffort(level)
                             effortSheetOpen = false
@@ -2014,10 +2015,12 @@ private fun effortLabel(level: String): String = when (level) {
 @Composable
 private fun EffortSheet(
     current: String,
+    levels: List<String>,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val levels = listOf("disabled", "auto", "low", "high", "max")
+    // tl2375：levels 按当前模型动态（entry.effort.levels，auto 先行）；空则回退默认档位
+    val effectiveLevels = if (levels.isEmpty()) listOf("auto") else levels
     val labels = mapOf(
         "disabled" to "关闭",
         "auto" to "自动",
@@ -2026,7 +2029,7 @@ private fun EffortSheet(
         "max" to "超重",
     )
     var sliderIndex by remember(current) {
-        mutableStateOf(levels.indexOf(current).coerceAtLeast(0))
+        mutableStateOf(effectiveLevels.indexOf(current).coerceAtLeast(0))
     }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
@@ -2046,7 +2049,7 @@ private fun EffortSheet(
             Spacer(Modifier.height(18.dp))
             // 当前档位名（选中高亮）
             Text(
-                labels[levels[sliderIndex]] ?: "",
+                labels[effectiveLevels[sliderIndex]] ?: "",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.fillMaxWidth(),
@@ -2057,14 +2060,14 @@ private fun EffortSheet(
             Slider(
                 value = sliderIndex.toFloat(),
                 onValueChange = { sliderIndex = it.roundToInt() },
-                onValueChangeFinished = { onSelect(levels[sliderIndex]) },
-                valueRange = 0f..(levels.size - 1).toFloat(),
-                steps = levels.size - 2,
+                onValueChangeFinished = { onSelect(effectiveLevels[sliderIndex]) },
+                valueRange = 0f..(effectiveLevels.size - 1).toFloat(),
+                steps = effectiveLevels.size - 2,
             )
             Spacer(Modifier.height(4.dp))
             // 刻度行：每档一列，点击直接生效，与滑杆双向同步
             Row(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-                levels.forEachIndexed { i, level ->
+                effectiveLevels.forEachIndexed { i, level ->
                     val selected = i == sliderIndex
                     Column(
                         Modifier
