@@ -119,6 +119,17 @@ data class ServeEventDto(
     val approval: ApprovalEventDto? = null,
     val err: String? = null,
     val outcome: String? = null,
+    // tl2354: TURN_STARTED 事件携带用户消息（减少渲染延迟）
+    val userMessage: UserMessageDto? = null,
+)
+
+/** tl2354: TURN_STARTED 事件中的用户消息 */
+@Serializable
+data class UserMessageDto(
+    val id: String = "",
+    val role: String = "user",
+    val content: String = "",
+    val timestamp: Long = 0,
 )
 
 /** tool_dispatch / tool_result 的 tool 字段 */
@@ -304,4 +315,6 @@ data class TabWireFrameDto(
     val approval: ApprovalEventDto? = null,
     val err: String? = null,
     val outcome: String? = null,
+    // tl2354: TURN_STARTED 事件携带用户消息（减少渲染延迟）
+    val userMessage: UserMessageDto? = null,
 )
