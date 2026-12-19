@@ -756,29 +756,38 @@ class SessionDetailViewModel(
      * tl2380：切换协作模式（normal/plan/goal，POST /composer-profile 三轴合一）。
      * autopilot 不在此端点（rx composer_profile.go 只收 normal/plan/goal），暂不支持。
      * goal 档带 goal 文本；plan 档 rememberPlan（模式记忆）。
+     *
+     * tl2380 口径（rx app_modes.go:313-395 权威）：
+     * - goal×autopilot 合法同开（dim-2 存活，goal 不清）——合成标签只是展示层
+     * - autopilot 偏好未开时静默回落（产品语义非 bug，GC 不造拒绝提示）
+     * - autopilot 隐含 yolo（assumed_yolo 留痕）
      */
-    fun setCollaborationMode(mode: CollaborationMode, goalText: String = "") {
-        if (mode == CollaborationMode.AUTOPILOT) {
-            // tl2380：autopilot 不在 /composer-profile 端点（serve 只收 normal/plan/goal），暂不支持
-            _uiState.value = _uiState.value.copy(actionNotice = "自动驾驶模式暂不支持（待 rx 端点支持）")
-            return
-        }
+    fun setCollaborationMode(mode: CollaborationMode, goalText: String = "", autopilot: Boolean = false) {
         val previous = _uiState.value.collaborationMode
+        val previousGoal = _uiState.value.goal
+        // tl2380：合成标签（plan>goal>autopilot>normal）+ goal×autopilot 同投（goal 存活）
+        // composer-profile 传合成标签 wire；autopilot flag 走 tl2382（rx 端点），此处先传 "autopilot"
+        val wire = when {
+            mode == CollaborationMode.AUTOPILOT -> "autopilot"  // 待 tl2382 后端支持
+            mode == CollaborationMode.GOAL -> "goal"
+            mode == CollaborationMode.PLAN -> "plan"
+            else -> "normal"
+        }
         _uiState.value = _uiState.value.copy(
-            collaborationMode = mode.wire,
-            goal = if (mode == CollaborationMode.GOAL) goalText else "",
+            collaborationMode = wire,
+            goal = if (mode == CollaborationMode.GOAL || autopilot) goalText else previousGoal,
             actionNotice = null,
         )
         viewModelScope.launch {
             repository.setComposerProfile(
                 profile,
-                collaborationMode = mode.wire,
+                collaborationMode = wire,
                 toolApprovalMode = _uiState.value.approvalMode ?: ApprovalMode.ASK.wire,
                 goal = goalText,
             ).onFailure {
                 // 回滚
-                if (_uiState.value.collaborationMode == mode.wire) {
-                    _uiState.value = _uiState.value.copy(collaborationMode = previous)
+                if (_uiState.value.collaborationMode == wire) {
+                    _uiState.value = _uiState.value.copy(collaborationMode = previous, goal = previousGoal)
                 }
                 _uiState.value = _uiState.value.copy(actionNotice = "协作模式切换失败，已恢复")
             }
