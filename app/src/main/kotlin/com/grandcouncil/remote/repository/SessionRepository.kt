@@ -330,6 +330,16 @@ class SessionRepository {
             }.map { }
         }
 
+    /** tl2353: 保存模型选择（持久化到本地） */
+    suspend fun saveModelSelection(profile: ConnectionProfile, modelId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                // TODO: 持久化到 DataStore 或 SharedPreferences
+                // 暂时只记录日志，实际持久化逻辑需要根据项目架构实现
+                println("Model selection saved: $modelId for profile: ${profile.id}")
+            }
+        }
+
     /**
      * 新建会话（POST /new，204）。任务 540 路线 B：返回 Result<String?>，
      * 成功值为响应头 X-Reasonix-Session-Path（新会话文件绝对路径，serve 各旋转路径

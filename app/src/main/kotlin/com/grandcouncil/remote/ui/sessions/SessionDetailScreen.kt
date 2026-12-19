@@ -20,6 +20,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -58,6 +59,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.SnackbarDuration
@@ -199,6 +201,21 @@ fun SessionDetailScreen(
         }
     }
     val listState = rememberLazyListState()
+    // tl2352: 贴底状态跟踪（GC 端独立状态，与 rx 端无关）
+    val isAtBottom by remember {
+        derivedStateOf {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val totalItems = listState.layoutInfo.totalItemsCount
+            lastVisible >= totalItems - 2 // 最后 2 个 item 内视为贴底
+        }
+    }
+    var shouldAutoScroll by remember { mutableStateOf(true) }
+    // 用户向上滚动时停止自动滚动，滚动到底部时恢复
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            shouldAutoScroll = isAtBottom
+        }
+    }
     // 历史消息按 turn 聚合：同一轮多工具过程合并为 ProcessCard（避免逐条平铺）
     val grouped = remember(state.messages) { groupMessages(state.messages) }
     // tl2222 代理模式：inbox 通道始终可发（不转移所有权，无 heldBy 门）；直连模式按 heldLocally 判定
@@ -462,6 +479,9 @@ fun SessionDetailScreen(
                     effortLabel = effortLabel(state.effortLevel),
                     effortUnsupported = state.effortUnsupported,
                     onOpenEffort = { effortSheetOpen = true },
+                    currentModel = state.currentModel,
+                    availableModels = state.availableModels,
+                    onSelectModel = { viewModel.selectModel(it) },
                     approvalMode = state.approvalMode,
                     onApprovalModeChange = { viewModel.setApprovalMode(it) },
                     // GC-22 远程附件：上传中禁发（fail-closed）；就绪后 @ref 随下条消息发送
@@ -686,6 +706,12 @@ fun SessionDetailScreen(
                                 onClose = { previewMode = false },
                             )
                             return@Box
+                        }
+                        // tl2352: 新消息到达时自动滚动到底部（如果用户在底部）
+                        LaunchedEffect(grouped.size) {
+                            if (shouldAutoScroll && grouped.isNotEmpty()) {
+                                listState.animateScrollToItem(grouped.size - 1)
+                            }
                         }
                         // 历史消息按 turn 聚合（grouped 在顶部计算，供滚动逻辑复用）
                         LazyColumn(
@@ -1005,6 +1031,9 @@ private fun InputBar(
     effortLabel: String,
     effortUnsupported: Boolean,
     onOpenEffort: () -> Unit,
+    currentModel: String,
+    availableModels: List<ModelOption>,
+    onSelectModel: (String) -> Unit,
     approvalMode: String?,
     onApprovalModeChange: (ApprovalMode) -> Unit,
     /** GC-22 远程附件：上传中（fail-closed 禁发）/ 已就绪 @ref / 选图回调 */
@@ -1089,6 +1118,47 @@ private fun InputBar(
                         ).show()
                     },
                 )
+                // tl2353: 模型选择
+                var modelMenu by remember { mutableStateOf(false) }
+                val currentModelOption = availableModels.find { it.id == currentModel } ?: availableModels.firstOrNull()
+                Box {
+                    ToolEmojiButton(
+                        emoji = "🤖",
+                        label = "模型",
+                        stateDescription = currentModelOption?.name ?: "未知模型",
+                        enabled = !readOnly,
+                        background = if (currentModel != "mimo-v2.6-pro") MaterialTheme.colorScheme.tertiaryContainer else Color.Transparent,
+                        contentAlpha = if (readOnly) 0.4f else 1f,
+                        onClick = { modelMenu = true },
+                        onLongClick = {
+                            Toast.makeText(context, "模型：${currentModelOption?.name ?: currentModel}", Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                    DropdownMenu(
+                        expanded = modelMenu,
+                        onDismissRequest = { modelMenu = false },
+                    ) {
+                        availableModels.forEach { model ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(model.name)
+                                        Text(model.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                },
+                                onClick = {
+                                    onSelectModel(model.id)
+                                    modelMenu = false
+                                },
+                                trailingIcon = {
+                                    if (model.id == currentModel) {
+                                        Icon(Icons.Default.Check, contentDescription = "当前模型")
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
                 // 审批模式（权限控制）：⚡ 只留图标，长按提示当前档位，点击弹菜单
                 val currentMode = ApprovalMode.entries.firstOrNull { it.wire == approvalMode } ?: ApprovalMode.ASK
                 var modeMenu by remember { mutableStateOf(false) }

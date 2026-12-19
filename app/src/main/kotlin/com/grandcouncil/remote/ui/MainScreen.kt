@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.AlertDialog
@@ -296,10 +297,15 @@ fun MainScreen(
             exit = androidx.compose.animation.slideOutHorizontally(targetOffsetX = { -it }) +
                 androidx.compose.animation.fadeOut(),
         ) {
+            // tl2347: 横屏模式下抽屉宽度过宽（60%），动态适配屏幕方向
+            val configuration = LocalConfiguration.current
+            val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            val drawerWidthFraction = if (isLandscape) 0.35f else 0.6f
+
             ModalDrawerSheet(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .fillMaxWidth(0.6f),
+                    .fillMaxWidth(drawerWidthFraction),
             ) {
                 SessionDrawerContent(
                     onSelectSession = {

@@ -41,6 +41,13 @@ data class ChatTool(
 )
 
 /** 正在流式构建的 assistant 消息 */
+/** tl2353: 模型选项 */
+data class ModelOption(
+    val id: String,
+    val name: String,
+    val description: String,
+)
+
 data class StreamingMessage(
     val reasoning: String = "",
     val text: String = "",
@@ -81,6 +88,12 @@ data class SessionDetailUiState(
     val restoreInput: String? = null,
     /** tl2330：输入框草稿（按会话身份隔离，切换会话时各留各的；UI 读写 state.input） */
     val input: String = "",
+    /** tl2353: 当前选择的模型 ID */
+    val currentModel: String = "mimo-v2.6-pro",
+    /** tl2353: 可用模型列表 */
+    val availableModels: List<ModelOption> = emptyList(),
+    /** tl2353: 模型切换是否生效中 */
+    val modelSwitching: Boolean = false,
     /** 联网搜索意图注入开关（文档 §2.2） */
     val webSearchEnabled: Boolean = false,
     val webSearchPrompt: String = AppPreferences.DEFAULT_WEB_SEARCH_PROMPT,
@@ -193,6 +206,9 @@ class SessionDetailViewModel(
     private var loadGeneration = 0
     private var loadingInFlight = false
 
+    /** tl2349: 定时轮询增量消息的协程 Job */
+    private var historyPollingJob: kotlinx.coroutines.Job? = null
+
     // ---- tl2330：输入草稿按会话身份隔离 ----
 
     /** 稳定会话身份键（连接标识+项目作用域+会话标识；未创建草稿独立区分） */
@@ -215,6 +231,9 @@ class SessionDetailViewModel(
             // 直连模式：心跳/租约/接管链（代理模式结构性不启动——心跳/租约/接管 UI 只属于直连模式）
             startHeartbeat()
         }
+
+        // tl2349: 定时轮询增量消息（透明原则：工作过程中实时看到进展）
+        startHistoryPolling()
         viewModelScope.launch {
             prefs.webSearch.collect { enabled ->
                 _uiState.value = _uiState.value.copy(webSearchEnabled = enabled)
@@ -240,6 +259,27 @@ class SessionDetailViewModel(
         restoreDraft()
         load()
         startEventStream(profile.desktopProxyMode)
+    }
+
+    /**
+     * tl2349: 启动定时轮询增量消息（透明原则：工作过程中实时看到进展）
+     *
+     * 每 5 秒检查一次增量消息，对比本地列表追加新消息。
+     * 复用 reloadAfterGap() 方法，避免重复实现增量拉取逻辑。
+     */
+    private fun startHistoryPolling() {
+        historyPollingJob?.cancel()
+        historyPollingJob = viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(5000) // 5 秒轮询一次
+                try {
+                    reloadAfterGap()
+                } catch (e: Exception) {
+                    // 轮询失败不影响主流程，下次继续
+                    e.printStackTrace()
+                }
+            }
+        }
     }
 
     /** tl2330：从草稿存储恢复本会话输入（切换会话时各留各的，互不串） */
@@ -491,6 +531,10 @@ class SessionDetailViewModel(
     }
 
     override fun onCleared() {
+        // tl2349: 停止定时轮询
+        historyPollingJob?.cancel()
+        historyPollingJob = null
+
         // 任务 538 + 702 A②：离开会话统一释放租约（会话级 /release-session 路径已删除）。
         // G2（tl1854 R5/S2 客户端配套，20261212）：释放带当前会话名——serve 端 releaseDeviceSession
         // 只摘掉这个会话（多会话并持时不连坐其他会话）；老 serve 忽略 name 走设备级（行为不变）。
@@ -667,6 +711,31 @@ class SessionDetailViewModel(
         }
     }
 
+    /** tl2353: 切换模型 */
+    fun selectModel(modelId: String) {
+        val previous = _uiState.value.currentModel
+        _uiState.value = _uiState.value.copy(
+            currentModel = modelId,
+            modelSwitching = true,
+            actionNotice = null,
+        )
+        viewModelScope.launch {
+            // 持久化模型选择
+            repository.saveModelSelection(profile, modelId).onFailure {
+                // 回滚
+                if (_uiState.value.currentModel == modelId) {
+                    _uiState.value = _uiState.value.copy(currentModel = previous)
+                }
+                _uiState.value = _uiState.value.copy(
+                    actionNotice = "模型切换失败，已恢复为原来的设置",
+                    modelSwitching = false,
+                )
+            }.onSuccess {
+                _uiState.value = _uiState.value.copy(modelSwitching = false)
+            }
+        }
+    }
+
     /** 常开事件流：聊天/审批/状态全部由它驱动（SSE 为唯一真相源；断线自动重连） */
     private fun observeEvents() {
         sseJob = viewModelScope.launch {
@@ -684,6 +753,31 @@ class SessionDetailViewModel(
                         }
                         when (event.kind) {
                     ServeEventKind.TURN_STARTED -> {
+                        // tl2354: 渲染用户消息（如果携带）
+                        event.userMessage?.let { userMsg ->
+                            // tl2355 契约：链A id 空（GC 主路径），用 (content, timestamp) 对齐；链B id 有，用 id 去重
+                            val exists = if (userMsg.id.isNotEmpty()) {
+                                // 链B：按 id 去重
+                                _uiState.value.messages.any { it.id == userMsg.id }
+                            } else {
+                                // 链A：按 (content, timestamp) 对齐
+                                _uiState.value.messages.any {
+                                    it.role == Role.USER && it.content == userMsg.content && it.timestamp == userMsg.timestamp
+                                }
+                            }
+                            if (!exists) {
+                                val remoteMsg = RemoteMessage(
+                                    id = userMsg.id,
+                                    role = Role.USER,
+                                    content = userMsg.content,
+                                    timestamp = userMsg.timestamp,
+                                )
+                                _uiState.value = _uiState.value.copy(
+                                    messages = _uiState.value.messages + remoteMsg,
+                                )
+                            }
+                        }
+
                         _uiState.value = _uiState.value.copy(
                             running = true,
                             streaming = StreamingMessage(),
@@ -775,6 +869,10 @@ class SessionDetailViewModel(
                             running = false,
                             statusText = if (event.err != null) "回合失败：${event.err}" else "完成",
                         )
+                        // tl2351: 回合结束立即拉取增量消息（体感延迟优化）
+                        viewModelScope.launch {
+                            reloadAfterGap()
+                        }
                     }
 
                     ServeEventKind.PHASE -> {
@@ -864,6 +962,31 @@ class SessionDetailViewModel(
     private fun applyTabFrame(frame: com.grandcouncil.remote.api.dto.TabWireFrameDto) {
         when (frame.kind) {
             ServeEventKind.TURN_STARTED -> {
+                // tl2354: 渲染用户消息（如果携带）
+                frame.userMessage?.let { userMsg ->
+                    // tl2355 契约：链A id 空（GC 主路径），用 (content, timestamp) 对齐；链B id 有，用 id 去重
+                    val exists = if (userMsg.id.isNotEmpty()) {
+                        // 链B：按 id 去重
+                        _uiState.value.messages.any { it.id == userMsg.id }
+                    } else {
+                        // 链A：按 (content, timestamp) 对齐
+                        _uiState.value.messages.any {
+                            it.role == Role.USER && it.content == userMsg.content && it.timestamp == userMsg.timestamp
+                        }
+                    }
+                    if (!exists) {
+                        val remoteMsg = RemoteMessage(
+                            id = userMsg.id,
+                            role = Role.USER,
+                            content = userMsg.content,
+                            timestamp = userMsg.timestamp,
+                        )
+                        _uiState.value = _uiState.value.copy(
+                            messages = _uiState.value.messages + remoteMsg,
+                        )
+                    }
+                }
+
                 _uiState.value = _uiState.value.copy(
                     running = true,
                     streaming = StreamingMessage(),
@@ -915,6 +1038,10 @@ class SessionDetailViewModel(
                     statusText = if (frame.err != null) "回合失败：${frame.err}" else "完成",
                     activityStatus = "",
                 )
+                // tl2351: 回合结束立即拉取增量消息（体感延迟优化）
+                viewModelScope.launch {
+                    reloadAfterGap()
+                }
             }
             ServeEventKind.PHASE -> {
                 if (frame.text.isNotEmpty()) {
