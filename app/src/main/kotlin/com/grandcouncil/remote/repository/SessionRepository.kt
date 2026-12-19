@@ -402,10 +402,15 @@ class SessionRepository {
             }.map { }
         }
 
-    /** 模型列表（GET /models） */
-    suspend fun models(profile: ConnectionProfile): Result<List<ModelEntryDto>> =
+    /** 模型列表（GET /p/<projectId>/models，serve 项目级端点；网关代理透传）。
+     *  tl2374：代理模式 baseUrl 是根（normalizedRootBaseUrl），需带 projectId 拼 /p/<id>/ 前缀；
+     *  直连模式 baseUrl 已带前缀，copy(projectId) 不重复拼。 */
+    suspend fun models(profile: ConnectionProfile, projectId: String? = null): Result<List<ModelEntryDto>> =
         withContext(Dispatchers.IO) {
-            runCatching { HttpClientFactory.createApi(profile).models() }
+            runCatching {
+                val p = if (projectId.isNullOrBlank()) profile else profile.copy(projectId = projectId)
+                HttpClientFactory.createApi(p).models()
+            }
         }
 
     /** 切换模型（serve 拦截 submit 的 /model <ref> 斜杠命令）。

@@ -1167,16 +1167,17 @@ private fun InputBar(
                     ToolEmojiButton(
                         emoji = "⚡",
                         label = "审批模式",
-                        // 把三档说成用户能懂的话，而不是内部叫法
+                        // 把档位说成用户能懂的话，而不是内部叫法
                         stateDescription = when (currentMode) {
                             ApprovalMode.ASK -> "询问，每个操作先征求允许"
                             ApprovalMode.AUTO -> "自动，工具调用自动批准"
+                            ApprovalMode.DONT_ASK -> "不询问，非敏感自动过"
                             ApprovalMode.YOLO -> "放行，全部自动通过不再询问"
                         },
                         enabled = !readOnly,
                         background = when (currentMode) {
                             ApprovalMode.YOLO -> MaterialTheme.colorScheme.errorContainer
-                            ApprovalMode.AUTO -> MaterialTheme.colorScheme.secondaryContainer
+                            ApprovalMode.AUTO, ApprovalMode.DONT_ASK -> MaterialTheme.colorScheme.secondaryContainer
                             else -> Color.Transparent
                         },
                         contentAlpha = if (readOnly) 0.4f else 1f,
@@ -1200,6 +1201,7 @@ private fun InputBar(
                                                 when (mode) {
                                                     ApprovalMode.ASK -> " · 逐个征求允许"
                                                     ApprovalMode.AUTO -> " · 自动批准工具"
+                                                    ApprovalMode.DONT_ASK -> " · 非敏感自动过"
                                                     ApprovalMode.YOLO -> " · 全速放行不询问"
                                                 },
                                             )

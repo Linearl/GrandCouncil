@@ -152,6 +152,7 @@ data class SessionDetailUiState(
 enum class ApprovalMode(val wire: String, val label: String) {
     ASK("ask", "询问"),
     AUTO("auto", "自动"),
+    DONT_ASK("dontAsk", "不询问"),
     YOLO("yolo", "放行"),
 }
 
@@ -741,13 +742,24 @@ class SessionDetailViewModel(
                 _uiState.value = _uiState.value.copy(
                     actionNotice = "审批模式没有切换成功，已恢复为原来的设置",
                 )
+            }.onSuccess {
+                // tl2376：切换后回读 /status 确认 rx 端真生效（rx 线核实：204 即生效，/status 实时反映）
+                val status = repository.getStatus(profile).getOrNull()
+                val actual = status?.toolApprovalMode
+                if (actual != null && actual != mode.wire) {
+                    _uiState.value = _uiState.value.copy(
+                        approvalMode = actual,
+                        actionNotice = "审批模式已切换，但服务端当前为「$actual」",
+                    )
+                }
             }
         }
     }
 
     /** tl2353 修复：加载可用模型列表（GET /models），填充 availableModels + 标注当前模型 */
     private suspend fun loadAvailableModels() {
-        repository.models(profile).onSuccess { entries ->
+        // tl2374：models 是 serve 项目级端点，代理模式 baseUrl 是根需带 projectId 拼 /p/<id>/
+        repository.models(profile, profile.projectId).onSuccess { entries ->
             val options = entries.filter { it.active }.map { entry ->
                 ModelOption(
                     id = entry.ref,
