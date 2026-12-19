@@ -149,11 +149,22 @@ data class SessionDetailUiState(
 )
 
 /** 审批模式三档（对应 serve ask/auto/yolo）。label 只用于界面显示，wire 是发给 serve 的协议值——改 label 不影响协议 */
+/** 工具审批模式（= rx toolApprovalMode，types.ts:1416：ask/auto/yolo 三档，无 dontAsk） */
 enum class ApprovalMode(val wire: String, val label: String) {
     ASK("ask", "询问"),
     AUTO("auto", "自动"),
-    DONT_ASK("dontAsk", "不询问"),
     YOLO("yolo", "放行"),
+}
+
+/**
+ * 协作模式（= rx collaborationMode，types.ts:1415：normal/plan/goal/autopilot 四档）。
+ * tl2376 修正：对齐 rx 桌面端模式选择（含 autopilot 档），与 ApprovalMode（toolApprovalMode）是两根轴。
+ */
+enum class CollaborationMode(val wire: String, val label: String) {
+    NORMAL("normal", "普通"),
+    PLAN("plan", "计划"),
+    GOAL("goal", "目标"),
+    AUTOPILOT("autopilot", "自动驾驶"),
 }
 
 
