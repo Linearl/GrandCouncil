@@ -1059,15 +1059,13 @@ private fun InputBar(
         shadowElevation = 6.dp,
     ) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-            // ---- 工具行：联网 / 思考档位 / 审批模式 / 语音 ----
+            // ---- 工具行：思考档位 / 审批模式 / 语音 ----
+            // tl2375：移除联网开关（用户 20261219 判断实际不需要）
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                // 联网开关（文档 §2.2）：只留图标，长按提示状态。
-                // 配色参考 rikkahub：开启 primary 前景 + primaryContainer 底色，关闭 onSurface，
-                // animateColorAsState 平滑渐变（不用呼吸动画，符合 rikkahub 惯例）。
                 val webColor by animateColorAsState(
                     targetValue = if (webSearchEnabled) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurface,
@@ -1079,23 +1077,6 @@ private fun InputBar(
                     else Color.Transparent,
                     animationSpec = tween(200),
                     label = "webBg",
-                )
-                ToolEmojiButton(
-                    emoji = "🌐",
-                    label = "联网搜索",
-                    stateDescription = if (webSearchEnabled) "已开启" else "已关闭",
-                    enabled = !readOnly,
-                    background = webBg,
-                    contentColor = webColor,
-                    contentAlpha = if (webSearchEnabled) 1f else 0.55f,
-                    onClick = { onToggleWebSearch() },
-                    onLongClick = {
-                        Toast.makeText(
-                            context,
-                            if (webSearchEnabled) "联网已开启" else "联网已关闭（长按无效仅提示）",
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    },
                 )
                 // 思考档位（文档 §2.4）：只留图标，长按提示当前档位；服务不支持时置灰
                 ToolEmojiButton(

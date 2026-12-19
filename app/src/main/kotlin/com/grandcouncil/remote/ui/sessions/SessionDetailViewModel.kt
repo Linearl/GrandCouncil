@@ -1364,14 +1364,10 @@ class SessionDetailViewModel(
             // 任务 36 Phase 0：send() 不再隐式接管——接管只发生在显式按钮
             // 路径（takeover() / takeoverThenSend()），本函数直发，serve
             // 端的占用判定照常给出明确错误。
-            // 联网注入：开启时消息末尾追加注入文本（文档 §2.2）；
+            // 联网注入：tl2375 移除联网开关（用户 20261219 判断实际不需要）——恒不注入
             // GC-22：有已物化附件时 input 头部嵌 @ref（serve @ref 解析+多模态管线）
             val withRef = st.attachmentRef?.let { "@$it $raw" } ?: raw
-            val input = if (st.webSearchEnabled) {
-                "$withRef\n\n${st.webSearchPrompt}"
-            } else {
-                withRef
-            }
+            val input = withRef
             // 思考档位：非 auto 时先发 /effort 斜杠命令（serve 端拦截，204 后无消息记录）
             val effort = st.effortLevel
             if (effort != "auto") {
@@ -1475,12 +1471,12 @@ class SessionDetailViewModel(
      * serve 忙碌时 500 → 提示 + 轮询 status 至空闲后自动重试（§1.3）。
      */
     fun newSession(onDone: () -> Unit) {
-        // tl2373 扩：代理模式走 openRemoteTab（在当前会话所在项目新建桌面 tab），直连走 POST /new
+        // tl2373 扩：代理模式走 openTab（在当前会话所在项目新建桌面 tab），直连走 POST /new
         if (true /* tl2372: 恒代理 */) {
             viewModelScope.launch {
-                _uiState.value = _uiState.value.copy(newSessionBusy = true)
+                _uiState.value = _uiState.value.copy(newSessionBusy = true, actionNotice = null)
                 // 在当前会话的项目下新建（scope=project, projectId=当前会话 projectId）
-                val projectId = session?.let { profile.projectId } ?: "global"
+                val projectId = profile.projectId?.takeIf { it.isNotBlank() } ?: "global"
                 repository.openTab(
                     profile,
                     scope = if (projectId == "global") "global" else "project",
@@ -1492,9 +1488,10 @@ class SessionDetailViewModel(
                         onDone()
                     },
                     onFailure = { e ->
+                        // tl2373：失败用 actionNotice（可见反馈），statusText 可能被覆盖看不到
                         _uiState.value = _uiState.value.copy(
                             newSessionBusy = false,
-                            statusText = "新建会话失败：${e.message ?: "未知错误"}",
+                            actionNotice = "新建对话失败：${e.message ?: "未知错误"}",
                         )
                     },
                 )
