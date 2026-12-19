@@ -549,6 +549,13 @@ class SessionListViewModel(
 
     /**
      * 懒加载某个项目的会话列表（点项目才拉；只读取列表，不接管）。
+     *
+     * tl2372 懒加载分层策略：
+     * - 项目折叠态：不拉任何数据（现状已如此）
+     * - 项目展开：优先 listTabs（代理模式快路径，不触发冷启动）拉元信息展示列表
+     * - 已打开会话（tab）：预加载其 history（loadProxyHistory）
+     * - 点开会话：加载完整内容（现状不变）
+     * - 兜底：listTabs 无结果 → listSessionsForProject（冷启动，完整但慢）
      */
     fun loadProjectSessions(profileId: String, projectId: String) {
         val profile = _uiState.value.profiles.firstOrNull { it.id == profileId } ?: return
@@ -563,6 +570,7 @@ class SessionListViewModel(
             UiStateStore.saveExpandedProject(appContext, key)  // tl2364 持久化
             return
         }
+        // tl2372: 优先走 listTabs 快路径（不触发冷启动），仅拉元信息
         val starting = isProjectNotRunning(profileId, projectId)
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(
@@ -571,24 +579,72 @@ class SessionListViewModel(
                 startingProjects = if (starting) _uiState.value.startingProjects + key else _uiState.value.startingProjects,
             )
             UiStateStore.saveExpandedProject(appContext, key)  // tl2364 持久化
-            repository.listSessionsForProject(profile, projectId)
-                .onSuccess { sessions ->
-                    _uiState.value = _uiState.value.copy(
-                        sessionsByProject = _uiState.value.sessionsByProject + (key to sessions),
-                        projectErrors = _uiState.value.projectErrors - key,
-                        sessionsLoading = _uiState.value.sessionsLoading - key,
-                        startingProjects = _uiState.value.startingProjects - key,
+
+            // 分层加载：先尝试 listTabs（快路径，元信息）
+            val tabsResult = repository.listTabs(profile)
+            val tabs = tabsResult.getOrNull().orEmpty()
+
+            if (tabs.isNotEmpty()) {
+                // 快路径命中：用 tabs 元信息构建会话列表（不触发冷启动）
+                val sessionsFromTabs = tabs.map { tab ->
+                    RemoteSession(
+                        id = tab.sessionName ?: tab.tabId,
+                        title = tab.title.ifBlank { tab.desktopLabel.ifBlank { tab.sessionName ?: tab.tabId } },
+                        turns = 0,
+                        isCurrent = false,
+                        agent = com.grandcouncil.remote.model.AgentType.REASONIX,
+                        path = tab.sessionPath ?: "",
+                        group = "",
+                        desktopLabel = tab.desktopLabel ?: "",
+                        desktopLabelSource = tab.desktopLabelSource ?: "",
                     )
                 }
-                .onFailure { e ->
-                    // 失败 != 无会话：记录到 projectErrors，UI 区分显示「加载失败」与「暂无会话」。
-                    _uiState.value = _uiState.value.copy(
-                        projectErrors = _uiState.value.projectErrors +
-                            (key to if (starting) projectStartFailureText(e.message) else (e.message ?: "加载会话失败")),
-                        sessionsLoading = _uiState.value.sessionsLoading - key,
-                        startingProjects = _uiState.value.startingProjects - key,
-                    )
+                _uiState.value = _uiState.value.copy(
+                    sessionsByProject = _uiState.value.sessionsByProject + (key to sessionsFromTabs),
+                    projectErrors = _uiState.value.projectErrors - key,
+                    sessionsLoading = _uiState.value.sessionsLoading - key,
+                    startingProjects = _uiState.value.startingProjects - key,
+                )
+                // tl2372: 已打开会话预加载其 history（loadProxyHistory 走代理增量）
+                tabs.filter { it.running || it.activityStatus.isNotEmpty() }.forEach { tab ->
+                    preloadTabHistory(profile, tab)
                 }
+            } else {
+                // 兜底：listTabs 无结果 → listSessionsForProject（冷启动，完整但慢）
+                repository.listSessionsForProject(profile, projectId)
+                    .onSuccess { sessions ->
+                        _uiState.value = _uiState.value.copy(
+                            sessionsByProject = _uiState.value.sessionsByProject + (key to sessions),
+                            projectErrors = _uiState.value.projectErrors - key,
+                            sessionsLoading = _uiState.value.sessionsLoading - key,
+                            startingProjects = _uiState.value.startingProjects - key,
+                        )
+                    }
+                    .onFailure { e ->
+                        // 失败 != 无会话：记录到 projectErrors，UI 区分显示「加载失败」与「暂无会话」。
+                        // 等电脑启动时失败：多半是冷启动没能在 45 秒内就绪，按这个情形给说法，不透出异常原文。
+                        _uiState.value = _uiState.value.copy(
+                            projectErrors = _uiState.value.projectErrors +
+                                (key to if (starting) projectStartFailureText(e.message) else (e.message ?: "加载会话失败")),
+                            sessionsLoading = _uiState.value.sessionsLoading - key,
+                            startingProjects = _uiState.value.startingProjects - key,
+                        )
+                    }
+            }
+        }
+    }
+
+    /**
+     * tl2372: 预加载已打开 tab 的 history（代理模式 loadProxyHistory）。
+     * 后台静默加载，失败不影响列表展示。
+     */
+    private fun preloadTabHistory(profile: ConnectionProfile, tab: com.grandcouncil.remote.api.dto.TabListEntryDto) {
+        viewModelScope.launch {
+            runCatching {
+                val sessionName = tab.sessionName ?: tab.tabId
+                val projectId = tab.projectId
+                repository.loadProjectHistory(profile, projectId, sessionName)
+            }
         }
     }
 
