@@ -330,6 +330,26 @@ class SessionRepository {
             }.map { }
         }
 
+    /** tl2380：协作模式三轴合一（POST /composer-profile，rx composer_profile.go 契约）。
+     *  body {collaborationMode(normal/plan/goal), toolApprovalMode, goal}；响应 {drainedApprovalIDs} */
+    suspend fun setComposerProfile(
+        profile: ConnectionProfile,
+        collaborationMode: String,
+        toolApprovalMode: String,
+        goal: String = "",
+    ): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                HttpClientFactory.createApi(profile).composerProfile(
+                    buildJsonObject {
+                        put("collaborationMode", JsonPrimitive(collaborationMode))
+                        put("toolApprovalMode", JsonPrimitive(toolApprovalMode))
+                        put("goal", JsonPrimitive(goal))
+                    },
+                )
+            }.map { }
+        }
+
     /** tl2353: 保存模型选择（持久化到本地） */
     suspend fun saveModelSelection(profile: ConnectionProfile, modelId: String): Result<Unit> =
         withContext(Dispatchers.IO) {

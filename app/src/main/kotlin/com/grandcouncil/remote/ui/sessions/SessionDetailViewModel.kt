@@ -66,6 +66,10 @@ data class SessionDetailUiState(
     val pendingApproval: ApprovalEventDto? = null,
     /** 工具审批模式：ask | auto | yolo（PC 端三档，避免被审批卡住） */
     val approvalMode: String? = null,
+    /** tl2380：协作模式（normal/plan/goal/autopilot，= rx collaborationMode） */
+    val collaborationMode: String = CollaborationMode.NORMAL.wire,
+    /** tl2380：goal 档的目标文本（goal 模式专用） */
+    val goal: String = "",
     /** 已主动释放所有权（详情页提示状态） */
     val ownershipReleased: Boolean = false,
     /** 「释放所有权」按钮进行中（设备级 /heartbeat release 等待） */
@@ -159,13 +163,18 @@ enum class ApprovalMode(val wire: String, val label: String) {
 }
 
 /**
- * 协作模式（= rx collaborationMode，types.ts:1415：normal/plan/goal/autopilot 四档）。
- * tl2376 修正：对齐 rx 桌面端模式选择（含 autopilot 档），与 ApprovalMode（toolApprovalMode）是两根轴。
+ * 协作模式（= rx collaborationMode）。
+ *
+ * tl2380 修正（rx 线 task 465 两轴矩阵澄清）：**collaborationMode 是合成标签非互斥档**——
+ * 优先级 plan>goal>autopilot>normal，autopilot 是**正交 flag**（可与 goal 同存）不是第 4 档。
+ * /composer-profile 只收 normal/plan/goal（autopilot 待 tl2382 rx 端点支持）。
+ * goal 与 autopilot 同投行为待 rx tl2382 回执口径后定。
  */
 enum class CollaborationMode(val wire: String, val label: String) {
     NORMAL("normal", "普通"),
     PLAN("plan", "计划"),
     GOAL("goal", "目标"),
+    // AUTOPILOT 是正交 flag 不是互斥档——此处保留枚举供 UI 显示，实际提交走 flag（待 tl2382 口径）
     AUTOPILOT("autopilot", "自动驾驶"),
 }
 
@@ -743,6 +752,39 @@ class SessionDetailViewModel(
      * 不回滚的话，界面显示的档位会和服务端实际生效的不一致——审批模式关系到「哪些操作
      * 会自动放行」，这种不一致不能留。
      */
+    /**
+     * tl2380：切换协作模式（normal/plan/goal，POST /composer-profile 三轴合一）。
+     * autopilot 不在此端点（rx composer_profile.go 只收 normal/plan/goal），暂不支持。
+     * goal 档带 goal 文本；plan 档 rememberPlan（模式记忆）。
+     */
+    fun setCollaborationMode(mode: CollaborationMode, goalText: String = "") {
+        if (mode == CollaborationMode.AUTOPILOT) {
+            // tl2380：autopilot 不在 /composer-profile 端点（serve 只收 normal/plan/goal），暂不支持
+            _uiState.value = _uiState.value.copy(actionNotice = "自动驾驶模式暂不支持（待 rx 端点支持）")
+            return
+        }
+        val previous = _uiState.value.collaborationMode
+        _uiState.value = _uiState.value.copy(
+            collaborationMode = mode.wire,
+            goal = if (mode == CollaborationMode.GOAL) goalText else "",
+            actionNotice = null,
+        )
+        viewModelScope.launch {
+            repository.setComposerProfile(
+                profile,
+                collaborationMode = mode.wire,
+                toolApprovalMode = _uiState.value.approvalMode ?: ApprovalMode.ASK.wire,
+                goal = goalText,
+            ).onFailure {
+                // 回滚
+                if (_uiState.value.collaborationMode == mode.wire) {
+                    _uiState.value = _uiState.value.copy(collaborationMode = previous)
+                }
+                _uiState.value = _uiState.value.copy(actionNotice = "协作模式切换失败，已恢复")
+            }
+        }
+    }
+
     fun setApprovalMode(mode: ApprovalMode) {
         val previous = _uiState.value.approvalMode
         _uiState.value = _uiState.value.copy(approvalMode = mode.wire, actionNotice = null)

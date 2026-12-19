@@ -162,6 +162,12 @@ interface ReasonixApi {
     @POST("tool-approval-mode")
     suspend fun toolApprovalMode(@Body body: JsonObject): Unit
 
+    /** POST /composer-profile — 协作模式三轴合一（tl2380：normal/plan/goal + toolApprovalMode + goal）。
+     *  rx composer_profile.go 契约：body {collaborationMode, toolApprovalMode, goal}；
+     *  collaborationMode 只收 normal/plan/goal（autopilot 不在此端点）；响应 {drainedApprovalIDs} */
+    @POST("composer-profile")
+    suspend fun composerProfile(@Body body: JsonObject): Unit
+
     /** POST /plan — plan 模式开关（执行-规划双模型；body: {"on": bool}） */
     @POST("plan")
     suspend fun plan(@Body body: JsonObject): Unit
