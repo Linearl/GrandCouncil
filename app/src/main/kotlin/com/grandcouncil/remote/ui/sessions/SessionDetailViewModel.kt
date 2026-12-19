@@ -1463,6 +1463,32 @@ class SessionDetailViewModel(
      * serve 忙碌时 500 → 提示 + 轮询 status 至空闲后自动重试（§1.3）。
      */
     fun newSession(onDone: () -> Unit) {
+        // tl2373 扩：代理模式走 openRemoteTab（在当前会话所在项目新建桌面 tab），直连走 POST /new
+        if (true /* tl2372: 恒代理 */) {
+            viewModelScope.launch {
+                _uiState.value = _uiState.value.copy(newSessionBusy = true)
+                // 在当前会话的项目下新建（scope=project, projectId=当前会话 projectId）
+                val projectId = session?.let { profile.projectId } ?: "global"
+                repository.openTab(
+                    profile,
+                    scope = if (projectId == "global") "global" else "project",
+                    projectId = if (projectId == "global") null else projectId,
+                    workspaceRoot = null, topicId = null, sessionPath = null,
+                ).fold(
+                    onSuccess = {
+                        _uiState.value = _uiState.value.copy(newSessionBusy = false)
+                        onDone()
+                    },
+                    onFailure = { e ->
+                        _uiState.value = _uiState.value.copy(
+                            newSessionBusy = false,
+                            statusText = "新建会话失败：${e.message ?: "未知错误"}",
+                        )
+                    },
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(newSessionBusy = true)
             val result = repository.newSession(profile)

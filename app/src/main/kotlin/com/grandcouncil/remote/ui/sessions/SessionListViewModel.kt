@@ -380,9 +380,10 @@ class SessionListViewModel(
             ?: profiles.firstOrNull() ?: return
         if (target.desktopProxyMode) {
             // 代理模式：POST /tabs/open 在选定项目新建桌面标签（返回真实 tabId）
-            val projectId = _uiState.value.deviceFilter?.let { _ ->
-                _uiState.value.projectsByProfile[target.id]?.firstOrNull()?.id
-            }
+            // tl2373 扩：项目归属 = 当前展开的项目（expandedProject），而非第一个项目（避免总建到 Global）
+            val expandedKey = _uiState.value.expandedProject
+            val projectId = expandedKey?.split(":", limit = 2)?.getOrNull(1)
+                ?: _uiState.value.projectsByProfile[target.id]?.firstOrNull()?.id
             openRemoteTab(target.id, scope = if (projectId == null) "global" else "project", projectId = projectId) { result ->
                 result.onSuccess { tab ->
                     refresh() // 刷新 tab 列表并去重（openRemoteTab 已 refresh，这里确保列表数据源一致）
