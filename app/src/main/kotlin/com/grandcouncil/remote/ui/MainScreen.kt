@@ -99,6 +99,7 @@ fun MainScreen(
     }
 
     // C5 启动恢复：上次浏览位置（连接+会话）→ 自动进入；此后记录浏览位置。
+    // tl2371：恢复走项目内列表（listSessionsForProject，与打开路径一致）+ 自动展开侧栏。
     // 增强：一旦完成首条配置（存在任一 profile），开屏不再停留在空态——
     // 若上次会话不可用，自动进入该设备的最新会话；确实没有任何会话才保留空态。
     LaunchedEffect(Unit) {
@@ -107,15 +108,24 @@ fun MainScreen(
         if (profiles.isNotEmpty() && selectedSession == null) {
             val lastProfileId = prefs.lastProfileId.firstOrNull()
             val lastSessionId = prefs.lastSessionId.firstOrNull()
+            val lastProjectId = prefs.lastProjectId.firstOrNull()
             val profile = profiles.firstOrNull { it.id == lastProfileId }
                 ?: profiles.first()
-            val sessions: List<RemoteSession> =
-                SessionRepository().listSessions(profile).getOrNull() ?: emptyList()
-            val target = sessions.firstOrNull { it.id == lastSessionId }
-                ?: sessions.firstOrNull()
+            // tl2371：优先走项目内列表（与 onSelectSession 打开路径一致，id 命名空间匹配）
+            val repo = SessionRepository()
+            val target: RemoteSession? = if (!lastProjectId.isNullOrBlank()) {
+                repo.listSessionsForProject(profile, lastProjectId).getOrNull()
+                    ?.firstOrNull { it.id == lastSessionId }
+            } else null
+                // 兜底：根级列表（旧配置/无 projectId）
+                ?: repo.listSessions(profile).getOrNull()?.firstOrNull { it.id == lastSessionId }
+                // 再兜底：任一会话（原行为）
+                ?: repo.listSessions(profile).getOrNull()?.firstOrNull()
             if (target != null) {
-                selectedSession = AggregatedSession(target, profile)
+                selectedSession = AggregatedSession(target, profile, lastProjectId)
                 section = MainSection.CHAT
+                // tl2371：自动展开侧栏（恢复后让用户看到会话列表上下文）
+                scope.launch { drawerState.open() }
             }
         }
     }
@@ -147,9 +157,9 @@ fun MainScreen(
         onShareConsumed()
     }
 
-    // 浏览位置持久化：选中会话 / 新建草稿 / 退出会话
-    fun rememberPosition(profile: ConnectionProfile?, sessionId: String?) {
-        scope.launch { prefs.setLastPosition(profile?.id, sessionId) }
+    // 浏览位置持久化：选中会话 / 新建草稿 / 退出会话（tl2371：含 projectId，恢复走项目内列表）
+    fun rememberPosition(profile: ConnectionProfile?, sessionId: String?, projectId: String? = null) {
+        scope.launch { prefs.setLastPosition(profile?.id, sessionId, projectId) }
     }
 
     // tl1552 前台保活：会话打开期间常驻前台服务（防系统杀后台断连；
@@ -312,7 +322,7 @@ fun MainScreen(
                         selectedSession = it
                         draftProfile = null
                         section = MainSection.CHAT
-                        rememberPosition(it.profile, it.session.id)
+                        rememberPosition(it.profile, it.session.id, it.projectId)
                         scope.launch { drawerState.close() }
                     },
                     onOpenConfig = {

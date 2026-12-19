@@ -29,6 +29,8 @@ class AppPreferences(private val context: Context) {
     // C5 启动恢复：上次连接与会话（浏览位置）
     private val lastProfileIdKey = stringPreferencesKey("last_profile_id")
     private val lastSessionIdKey = stringPreferencesKey("last_session_id")
+    // tl2371：上次会话所属项目（恢复走 listSessionsForProject 匹配，与打开路径一致）
+    private val lastProjectIdKey = stringPreferencesKey("last_project_id")
     // 联网搜索意图注入：开关 + 可自定义注入文本
     private val webSearchKey = booleanPreferencesKey("web_search_inject")
     private val webSearchPromptKey = stringPreferencesKey("web_search_prompt")
@@ -51,6 +53,7 @@ class AppPreferences(private val context: Context) {
 
     val lastProfileId: Flow<String?> = context.appDataStore.data.map { prefs -> prefs[lastProfileIdKey] }
     val lastSessionId: Flow<String?> = context.appDataStore.data.map { prefs -> prefs[lastSessionIdKey] }
+    val lastProjectId: Flow<String?> = context.appDataStore.data.map { prefs -> prefs[lastProjectIdKey] }
 
     /** 联网搜索意图注入开关（默认关；开启后发送时消息末尾追加注入文本） */
     val webSearch: Flow<Boolean> = context.appDataStore.data.map { prefs ->
@@ -147,10 +150,11 @@ class AppPreferences(private val context: Context) {
         context.appDataStore.edit { it[biometricLockKey] = enabled }
     }
 
-    suspend fun setLastPosition(profileId: String?, sessionId: String?) {
+    suspend fun setLastPosition(profileId: String?, sessionId: String?, projectId: String? = null) {
         context.appDataStore.edit {
             if (profileId == null) it.remove(lastProfileIdKey) else it[lastProfileIdKey] = profileId
             if (sessionId == null) it.remove(lastSessionIdKey) else it[lastSessionIdKey] = sessionId
+            if (projectId == null) it.remove(lastProjectIdKey) else it[lastProjectIdKey] = projectId
         }
     }
 

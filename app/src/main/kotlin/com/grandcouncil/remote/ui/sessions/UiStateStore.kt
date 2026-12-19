@@ -16,6 +16,8 @@ object UiStateStore {
     private const val PREFS = "gc_ui_state"
     private const val KEY_EXPANDED_PROJECT = "expanded_project"
     private const val KEY_SECTION_COLLAPSED = "section_collapsed"
+    private const val KEY_LAST_SESSION_PROFILE = "last_session_profile"
+    private const val KEY_LAST_SESSION_ID = "last_session_id"
 
     /** 读展开的项目 key（null=无展开） */
     fun loadExpandedProject(context: Context): String? {
@@ -36,6 +38,21 @@ object UiStateStore {
     /** 存折叠的 key 集合 */
     fun saveSectionCollapsed(context: Context, keys: Set<String>) {
         prefs(context).edit().putStringSet(KEY_SECTION_COLLAPSED, keys).apply()
+    }
+
+    /** tl2371：读上次会话（profileId to sessionId；null=无） */
+    fun loadLastSession(context: Context): Pair<String, String>? {
+        val p = prefs(context).getString(KEY_LAST_SESSION_PROFILE, null)?.takeIf { it.isNotEmpty() } ?: return null
+        val s = prefs(context).getString(KEY_LAST_SESSION_ID, null)?.takeIf { it.isNotEmpty() } ?: return null
+        return p to s
+    }
+
+    /** tl2371：存上次会话（null=清空） */
+    fun saveLastSession(context: Context, profileId: String?, sessionId: String?) {
+        prefs(context).edit()
+            .putString(KEY_LAST_SESSION_PROFILE, profileId ?: "")
+            .putString(KEY_LAST_SESSION_ID, sessionId ?: "")
+            .apply()
     }
 
     private fun prefs(context: Context) =
