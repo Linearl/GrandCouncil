@@ -219,6 +219,9 @@ class SessionDetailViewModel(
     )
 
     private val _uiState = MutableStateFlow(SessionDetailUiState())
+
+    /** tl2354: 乐观用户消息保留窗口（毫秒）——超过视为已落盘/异常，不再保留防双绘 */
+    private val OPTIMISTIC_KEEP_MS = 120_000L
     val uiState: StateFlow<SessionDetailUiState> = _uiState.asStateFlow()
 
     init {
@@ -394,6 +397,34 @@ class SessionDetailViewModel(
     }
 
     /**
+     * tl2354 修：history 全量替换时保留「未落盘的乐观用户消息」。
+     *
+     * 背景（rx tl2355 契约 + 装机实测）：链A（GC 主路径）的 TURN_STARTED 帧**早于落盘**且 id 恒空——
+     * GC 收到帧立即插入的用户消息，在随后的 history 轮询（tl2349 定时 5s）里尚不存在，
+     * 直接全量替换会冲掉它（实测现象：先渲染→丢失→落盘后又出现）。
+     *
+     * 合并规则（去重用 content+role，不用 timestamp——落盘时间与帧时间可能不同，用 timestamp 会双绘）：
+     * - history 消息为主（真实落盘数据）
+     * - 旧画面中「role=user 且 id 为空（链A 乐观行）」且 history 中无同 (role, content) 的行 → 保留追加
+     * - 链B（id 非空）乐观行：history 有同 id 即已落盘，自然被替换，无需保留
+     * - 保守上限：仅保留最近 [OPTIMISTIC_KEEP_MS] 内的乐观行，超时视为已落盘/异常，不再保留
+     */
+    private fun mergeKeepingOptimisticUserMessages(
+        historyMsgs: List<RemoteMessage>,
+        previous: List<RemoteMessage>,
+    ): List<RemoteMessage> {
+        val historyKeys = historyMsgs.map { it.role to it.content }.toSet()
+        val now = System.currentTimeMillis()
+        val optimistic = previous.filter { m ->
+            m.role == Role.USER &&
+                m.id.isEmpty() &&  // 链A 乐观行（id 空）
+                (m.role to m.content) !in historyKeys &&  // history 里没有同 (role, content) 行
+                (now - (m.timestamp ?: 0L)) < OPTIMISTIC_KEEP_MS  // 只保留近期乐观行，超时放弃
+        }
+        return historyMsgs + optimistic
+    }
+
+    /**
      * tl2329：把一次历史读取结果应用到屏幕。
      * - Success：合并后的完整前缀 → 替换 messages（index 化保证 LazyColumn key 唯一）
      * - NeedFullReload：前缀不符 → 回读全量（仅该次走全量，记录流量代价）
@@ -412,7 +443,7 @@ class SessionDetailViewModel(
                 historyCursor = outcome.newCursor
                 _uiState.value = _uiState.value.copy(
                     loading = false,
-                    messages = toUniqueRemoteMessages(outcome.messages),
+                    messages = mergeKeepingOptimisticUserMessages(toUniqueRemoteMessages(outcome.messages), _uiState.value.messages),
                     error = null,
                 )
             }
@@ -470,7 +501,7 @@ class SessionDetailViewModel(
                 historyCursor = outcome.newCursor
                 _uiState.value = _uiState.value.copy(
                     loading = false,
-                    messages = toUniqueRemoteMessages(outcome.messages),
+                    messages = mergeKeepingOptimisticUserMessages(toUniqueRemoteMessages(outcome.messages), _uiState.value.messages),
                     error = null,
                 )
                 // 加载 tab 元数据（activityStatus/remoteOpened 等）
@@ -486,7 +517,7 @@ class SessionDetailViewModel(
                     historyCursor = outcome2.newCursor
                     _uiState.value = _uiState.value.copy(
                         loading = false,
-                        messages = toUniqueRemoteMessages(outcome2.messages),
+                        messages = mergeKeepingOptimisticUserMessages(toUniqueRemoteMessages(outcome2.messages), _uiState.value.messages),
                         error = null,
                     )
                 } else {

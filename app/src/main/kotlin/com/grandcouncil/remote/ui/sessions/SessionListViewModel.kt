@@ -234,12 +234,18 @@ class SessionListViewModel(
     private val repository: SessionRepository,
     private val labelsStore: SessionLabelsStore,
     appPreferences: AppPreferences,
+    private val appContext: android.content.Context,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SessionListUiState())
     val uiState: StateFlow<SessionListUiState> = _uiState.asStateFlow()
 
     init {
+        // tl2364：恢复上次的展开/折叠状态（GC 端独立记忆）
+        _uiState.value = _uiState.value.copy(
+            expandedProject = UiStateStore.loadExpandedProject(appContext),
+            sectionCollapsed = UiStateStore.loadSectionCollapsed(appContext),
+        )
         viewModelScope.launch {
             appPreferences.density.collect { density ->
                 _uiState.value = _uiState.value.copy(density = density)
@@ -551,6 +557,7 @@ class SessionListViewModel(
         ) {
             // 已加载过或请求在飞；切换展开目标即可（GC-07：在飞时不再重发同一请求）
             _uiState.value = _uiState.value.copy(expandedProject = key)
+            UiStateStore.saveExpandedProject(appContext, key)  // tl2364 持久化
             return
         }
         // D9（20261127 修订）：实例未运行时也照常发请求。网关对已停止的项目是按需启动的——
@@ -566,6 +573,7 @@ class SessionListViewModel(
                 sessionsLoading = _uiState.value.sessionsLoading + key,
                 startingProjects = if (starting) _uiState.value.startingProjects + key else _uiState.value.startingProjects,
             )
+            UiStateStore.saveExpandedProject(appContext, key)  // tl2364 持久化
             repository.listSessionsForProject(profile, projectId)
                 .onSuccess { sessions ->
                     _uiState.value = _uiState.value.copy(
@@ -601,12 +609,15 @@ class SessionListViewModel(
     /** 收起项目（不拉取） */
     fun collapseProject() {
         _uiState.value = _uiState.value.copy(expandedProject = null)
+        UiStateStore.saveExpandedProject(appContext, null)  // tl2364 持久化
     }
 
     /** 展开 / 收起一个分组标题（项目分组，或项目里的会话日期分组） */
     fun toggleSection(key: String) {
         val cur = _uiState.value.sectionCollapsed
-        _uiState.value = _uiState.value.copy(sectionCollapsed = if (key in cur) cur - key else cur + key)
+        val next = if (key in cur) cur - key else cur + key
+        _uiState.value = _uiState.value.copy(sectionCollapsed = next)
+        UiStateStore.saveSectionCollapsed(appContext, next)  // tl2364 持久化
     }
 
     /** 展开 / 收起「未运行的项目（N）」那一行 */
@@ -711,7 +722,10 @@ class SessionListViewModel(
         if (groupKey in next.sectionCollapsed) {
             next = next.copy(sectionCollapsed = next.sectionCollapsed - groupKey)
         }
-        if (next !== _uiState.value) _uiState.value = next
+        if (next !== _uiState.value) {
+            _uiState.value = next
+            UiStateStore.saveSectionCollapsed(appContext, next.sectionCollapsed)  // tl2364 持久化
+        }
     }
 }
 

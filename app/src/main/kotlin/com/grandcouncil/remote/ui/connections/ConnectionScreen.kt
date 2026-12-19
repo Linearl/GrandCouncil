@@ -573,13 +573,13 @@ private fun ProfileEditorDialog(
                 // 高级可选项（网关/超时）——普通直连无需动；agent 类型固定 REASONIX 不再暴露
                 OutlinedField("项目（连的是多项目网关时可选，平时留空）", projectId) { projectId = it }
                 OutlinedField(stringResource(R.string.field_timeout), timeout) { timeout = it }
-                // tl2222 代理模式开关（默认开；向后兼容旧配置默认直连行为不变）
+                // tl2222 代理模式开关（默认开）；tl2365 阶段1：代理模式=推荐默认，直连/接管=兼容保留
                 Row(
                     Modifier.fillMaxWidth().padding(top = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "桌面代理模式",
+                        "桌面代理模式（推荐）",
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f),
                     )
@@ -589,7 +589,11 @@ private fun ProfileEditorDialog(
                     )
                 }
                 Text(
-                    "开启后走桌面代理数据流（/tabs 列表 + inbox 发送 + /tabs/events 流式）；关闭走直连模式（/sessions + /submit）。",
+                    if (desktopProxyMode) {
+                        "推荐：走桌面代理数据流（/tabs 列表 + inbox 发送 + /tabs/events 流式）——启动快、无需授权、功能完整。"
+                    } else {
+                        "兼容保留：直连/接管模式（/sessions + /submit）——需接管授权、功能受限，新功能不再更新。建议开启代理模式。"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 4.dp),

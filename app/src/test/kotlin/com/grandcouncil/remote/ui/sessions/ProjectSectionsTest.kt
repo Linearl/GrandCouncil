@@ -10,9 +10,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 抽屉里项目怎么分区（[projectSections]）、会话的日期标题什么时候显示（[showDayHeaders]）。
+ * 抽屉里项目怎么分组（[projectSections]）、会话的日期标题什么时候显示（[showDayHeaders]）。
  *
- * 用户 20261127：「这个列表东西太多了」，要求 GC 侧做项目分组和会话分组。
+ * tl2364（用户 20261219）：**扁平化**——不区分 Global 置顶/未运行项目折叠区，
+ * 所有项目按 group 分组平铺，组内保持 manifest 顺序（与 rx 端顺序对齐）。
  */
 class ProjectSectionsTest {
 
@@ -20,49 +21,49 @@ class ProjectSectionsTest {
         ProjectEntryDto(id = id, name = name, state = state, group = group)
 
     @Test
-    fun `Global 置顶，不混进运行中的分组`() {
+    fun `扁平化：Global 不再置顶，与其他项目同列`() {
         val s = projectSections(listOf(p("a"), p("global"), p("b")))
-        assertEquals(listOf("global"), s.global.map { it.id })
-        assertEquals(listOf("a", "b"), s.active.flatMap { it.projects.map { it.id } })
+        val all = s.groups.flatMap { it.projects.map { it.id } }
+        assertEquals(listOf("a", "global", "b"), all)  // manifest 顺序，global 不特殊
     }
 
     @Test
-    fun `未运行的项目收起来，数一下有几个`() {
+    fun `扁平化：未运行项目不再折叠，与运行中同列`() {
         val s = projectSections(listOf(p("a"), p("b", state = "stopped"), p("c", state = "stopped")))
-        assertEquals(listOf("a"), s.active.flatMap { it.projects.map { it.id } })
-        assertEquals(2, s.stoppedCount)
-        assertTrue(s.stopped.flatMap { it.projects.map { it.id } }.containsAll(listOf("b", "c")))
+        val all = s.groups.flatMap { it.projects.map { it.id } }
+        assertEquals(listOf("a", "b", "c"), all)  // 全平铺，不区分 stopped
+        assertEquals(3, s.totalCount)
     }
 
     @Test
-    fun `未运行的项目按名字排序，运行中的保持原来的顺序`() {
+    fun `顺序对齐：组内保持 manifest 顺序，stopped 不重排`() {
         val s = projectSections(
             listOf(p("zeta"), p("alpha", state = "stopped"), p("mid"), p("beta", state = "stopped"), p("beta", name = "aaa")),
         )
-        assertEquals(listOf("zeta", "mid", "aaa"), s.active.flatMap { it.projects.map { it.name } })
-        assertEquals(listOf("alpha", "beta"), s.stopped.flatMap { it.projects.map { it.name } })
+        // tl2364：stopped 不再按名字排序，保持 manifest 顺序
+        assertEquals(listOf("zeta", "alpha", "mid", "beta", "aaa"), s.groups.flatMap { it.projects.map { it.name } })
     }
 
     @Test
-    fun `运行中的项目按电脑端配的分组排列，没配的归到没有名字的那一组`() {
+    fun `项目按电脑端配的分组排列，没配的归到没有名字的那一组`() {
         val s = projectSections(listOf(p("a", group = "工作"), p("b"), p("c", group = "工作"), p("d", group = "个人")))
-        assertEquals(listOf("工作", "", "个人"), s.active.map { it.name })
-        assertEquals(listOf("a", "c"), s.active.first { it.name == "工作" }.projects.map { it.id })
-        assertEquals(listOf("b"), s.active.first { it.name.isEmpty() }.projects.map { it.id })
+        assertEquals(listOf("工作", "", "个人"), s.groups.map { it.name })
+        assertEquals(listOf("a", "c"), s.groups.first { it.name == "工作" }.projects.map { it.id })
+        assertEquals(listOf("b"), s.groups.first { it.name.isEmpty() }.projects.map { it.id })
     }
 
     @Test
     fun `分组名两端的空白不算数`() {
         val s = projectSections(listOf(p("a", group = "  工作 "), p("b", group = "工作")))
-        assertEquals(1, s.active.size)
-        assertEquals("工作", s.active[0].name)
+        assertEquals(1, s.groups.size)
+        assertEquals("工作", s.groups[0].name)
     }
 
     @Test
-    fun `状态缺失或取值未知时按运行中处理，不把项目藏起来`() {
-        val s = projectSections(listOf(p("a", state = ""), p("b", state = "degraded"), p("c", state = "something-new")))
-        assertEquals(3, s.active.flatMap { it.projects }.size)
-        assertEquals(0, s.stoppedCount)
+    fun `状态不影响分组（扁平化后 stopped 不再单独分区）`() {
+        val s = projectSections(listOf(p("a", state = ""), p("b", state = "degraded"), p("c", state = "something-new"), p("d", state = "stopped")))
+        assertEquals(4, s.groups.flatMap { it.projects }.size)  // 全在，无 stopped 分区
+        assertEquals(4, s.totalCount)
     }
 
     @Test
@@ -75,9 +76,8 @@ class ProjectSectionsTest {
     @Test
     fun `空列表`() {
         val s = projectSections(emptyList())
-        assertTrue(s.global.isEmpty())
-        assertTrue(s.active.isEmpty())
-        assertEquals(0, s.stoppedCount)
+        assertTrue(s.groups.isEmpty())
+        assertEquals(0, s.totalCount)
     }
 
     // ---- 会话的日期标题

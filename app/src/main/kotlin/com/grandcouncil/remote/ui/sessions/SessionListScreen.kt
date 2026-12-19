@@ -751,25 +751,11 @@ private fun DeviceProjectList(
                     )
                 }
             } else {
-                // 项目分区（用户 20261127：列表东西太多）：Global 置顶 → 运行中的项目（按电脑端配的分组）→
-                // 「未运行的项目（N）」收成一行、默认收起。规则见 ProjectSections.kt 的 projectSections。
+                // tl2364（用户 20261219）：扁平化——不区分 Global 置顶/未运行项目折叠区，
+                // 所有项目按 group 分组平铺，组内保持 manifest 顺序（与 rx 端顺序对齐）。
                 val sections = projectSections(projects)
                 val collapsed = state.sectionCollapsed
-                if (sections.global.isNotEmpty()) {
-                    val gk = sectionKeyForProjectGroup(profile.id, sections.global.first())
-                    item(key = "group-$gk") {
-                        GroupHeader(title = "Global", collapsed = gk in collapsed, onToggle = { onToggleSection(gk) })
-                    }
-                    if (gk !in collapsed) {
-                        sections.global.forEach { project ->
-                            projectWithSessions(
-                                profile, project, state, density, favorites, projectErrors,
-                                onOpen, onDelete, onToggleFavorite, onExpandProject, onCollapseProject, onToggleSection,
-                            )
-                        }
-                    }
-                }
-                sections.active.forEach { group ->
+                sections.groups.forEach { group ->
                     val gk = sectionKeyForProjectGroup(profile.id, group.projects.first())
                     // 没配分组（组名为空）就不显示分组标题
                     if (group.name.isNotBlank()) {
@@ -783,34 +769,6 @@ private fun DeviceProjectList(
                                 profile, project, state, density, favorites, projectErrors,
                                 onOpen, onDelete, onToggleFavorite, onExpandProject, onCollapseProject, onToggleSection,
                             )
-                        }
-                    }
-                }
-                if (sections.stoppedCount > 0) {
-                    val open = profile.id in state.stoppedSectionExpanded
-                    item(key = "stopped-${profile.id}") {
-                        StoppedSummaryRow(
-                            count = sections.stoppedCount,
-                            expanded = open,
-                            onToggle = { onToggleStoppedSection(profile.id) },
-                        )
-                    }
-                    if (open) {
-                        sections.stopped.forEach { group ->
-                            val gk = sectionKeyForProjectGroup(profile.id, group.projects.first())
-                            if (group.name.isNotBlank()) {
-                                item(key = "group-$gk") {
-                                    GroupHeader(title = group.name, collapsed = gk in collapsed, onToggle = { onToggleSection(gk) })
-                                }
-                            }
-                            if (gk !in collapsed) {
-                                group.projects.forEach { project ->
-                                    projectWithSessions(
-                                        profile, project, state, density, favorites, projectErrors,
-                                        onOpen, onDelete, onToggleFavorite, onExpandProject, onCollapseProject, onToggleSection,
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -1498,7 +1456,7 @@ private fun SessionItem(
     }
 }
 
-/** ViewModel 工厂：注入 ConnectionStore/SessionRepository/SessionLabelsStore/AppPreferences */
+/** ViewModel 工厂：注入 ConnectionStore/SessionRepository/SessionLabelsStore/AppPreferences/appContext */
 class SessionListViewModelFactory(private val appContext: android.content.Context) :
     androidx.lifecycle.ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
@@ -1508,6 +1466,7 @@ class SessionListViewModelFactory(private val appContext: android.content.Contex
             SessionRepository(),
             SessionLabelsStore(appContext),
             AppPreferences(appContext),
+            appContext,
         ) as T
     }
 }

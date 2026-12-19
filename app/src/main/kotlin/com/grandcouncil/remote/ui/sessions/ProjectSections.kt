@@ -15,41 +15,28 @@ data class ProjectGroup(val name: String, val projects: List<ProjectEntryDto>)
 /**
  * 一个设备下项目列表的分区结果（见 [projectSections]）。
  *
- * @param global 虚拟的 Global 项目，置顶
- * @param active 运行中的项目，按电脑端配的分组排列；没配分组的归到 [ProjectGroup.name] 为空的那一组
- * @param stopped 未运行的项目，按电脑端配的分组排列（同样可能只有一组、没有名字）
+ * tl2364（用户 20261219）：**扁平化**——不再区分 Global 置顶/未运行项目折叠区，
+ * 所有项目按 group 分组平铺，组内保持 manifest 顺序（与 rx 端顺序对齐）。
+ *
+ * @param groups 按电脑端配的分组（[ProjectEntryDto.group]）平铺；没配分组的归到 [ProjectGroup.name] 为空的那一组
  */
 class ProjectSections(
-    val global: List<ProjectEntryDto>,
-    val active: List<ProjectGroup>,
-    val stopped: List<ProjectGroup>,
+    val groups: List<ProjectGroup>,
 ) {
-    val stoppedCount: Int get() = stopped.sumOf { it.projects.size }
-    val hasNamedGroup: Boolean get() = active.any { it.name.isNotBlank() } || stopped.any { it.name.isNotBlank() }
+    val totalCount: Int get() = groups.sumOf { it.projects.size }
+    val hasNamedGroup: Boolean get() = groups.any { it.name.isNotBlank() }
 }
 
 /**
- * 一个设备下的项目怎么分区（纯函数，JVM 可测）。
+ * 一个设备下的项目怎么分组（纯函数，JVM 可测）。
  *
- * 用户 20261127：列表东西太多。本机 18 个项目通常 16~17 个是停止的，每个都占一整行。所以：
- *   1. Global 置顶（和原来一样）；
- *   2. 运行中的项目（state 不是 stopped）按电脑端配的分组（[ProjectEntryDto.group]）排列，组内保持 manifest 的顺序；
- *   3. 未运行的项目（state == stopped）收进「未运行的项目（N）」一行，默认收起；展开后按分组列出，组内按名字排序
- *      （停止的项目没有「最近使用」可依据，按名字找得快）。
- * state 缺失或取值未知时按运行中处理——宁可多显示一行，也不把正在用的项目藏起来。
+ * tl2364（用户 20261219）：**扁平化 + 顺序对齐**。
+ *   1. 不区分 Global 置顶 / 未运行项目折叠区（删除该分区）；
+ *   2. 所有项目按电脑端配的分组（[ProjectEntryDto.group]）排列；
+ *   3. **组内保持 manifest 返回顺序**（不重排 stopped，与 rx 端顺序对齐）。
  */
 fun projectSections(projects: List<ProjectEntryDto>): ProjectSections {
-    val global = projects.filter { it.id.equals("global", ignoreCase = true) }
-    val rest = projects.filterNot { it.id.equals("global", ignoreCase = true) }
-    val running = rest.filter { it.state != ProjectEntryDto.STATE_STOPPED }
-    val stopped = rest
-        .filter { it.state == ProjectEntryDto.STATE_STOPPED }
-        .sortedBy { it.name.ifBlank { it.id }.lowercase() }
-    return ProjectSections(
-        global = global,
-        active = running.groupByName(),
-        stopped = stopped.groupByName(),
-    )
+    return ProjectSections(groups = projects.groupByName())
 }
 
 /** 按 `group` 字段分组；组的先后按首次出现的顺序，组内保持原顺序 */
