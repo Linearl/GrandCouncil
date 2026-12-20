@@ -34,6 +34,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
@@ -112,6 +114,8 @@ fun SessionDrawerContent(
     var deviceMenuOpen by remember { mutableStateOf(false) }
     // 任务 540 路线 B：新建会话 workspace 选择对话框（开关开时「＋ 新建」弹出；关=原路径）
     var newSessionDialogOpen by remember { mutableStateOf(false) }
+    // 20261220 新增：会话列表视图模式（TIME=时间视图，PROJECT=项目组织视图）
+    var viewMode by remember { mutableStateOf(ViewMode.TIME) }
 
     // 打开抽屉/进入页面时刷新一次；刷新改为手动触发（按钮），不再自动定时刷新消耗资源
     LaunchedEffect(Unit) {
@@ -140,6 +144,11 @@ fun SessionDrawerContent(
             },
             refreshing = state.refreshing,
             onRefresh = { viewModel.forceReload() },
+            // 20261220 新增：视图模式切换
+            viewMode = viewMode,
+            onToggleViewMode = {
+                viewMode = if (viewMode == ViewMode.TIME) ViewMode.PROJECT else ViewMode.TIME
+            },
         )
         // 搜索框（A2；本地即时显示 + VM 200ms 防抖过滤）。
         // 任务 537 返修（1015 打回）：补显式触发/清除按钮（用户要求「加一个按键」）
@@ -261,6 +270,7 @@ fun SessionDrawerContent(
                             onCollapseProject = viewModel::collapseProject,
                             onToggleSection = viewModel::toggleSection,
                             onToggleStoppedSection = viewModel::toggleStoppedSection,
+                            viewMode = viewMode,  // 20261220 新增：传递视图模式
                         )
                     }
                 }
@@ -302,6 +312,9 @@ private fun DeviceSelector(
     onNewSession: () -> Unit,
     refreshing: Boolean = false,
     onRefresh: () -> Unit = {},
+    // 20261220 新增：视图模式切换
+    viewMode: ViewMode = ViewMode.TIME,
+    onToggleViewMode: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxWidth()) {
         Card(
@@ -345,6 +358,17 @@ private fun DeviceSelector(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End,
         ) {
+            // 20261220 新增：视图切换按钮（时间视图 / 项目组织视图）
+            IconButton(
+                onClick = { onToggleViewMode() },
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    if (viewMode == ViewMode.TIME) Icons.Filled.DateRange else Icons.Filled.List,
+                    contentDescription = if (viewMode == ViewMode.TIME) "切换到项目视图" else "切换到时间视图",
+                    modifier = Modifier.size(18.dp),
+                )
+            }
             IconButton(
                 onClick = onRefresh,
                 enabled = !refreshing,
@@ -719,6 +743,8 @@ private fun DeviceProjectList(
     onCollapseProject: () -> Unit,
     onToggleSection: (key: String) -> Unit,
     onToggleStoppedSection: (profileId: String) -> Unit,
+    // 20261220 新增：视图模式（TIME=时间视图，PROJECT=项目组织视图）
+    viewMode: ViewMode = ViewMode.TIME,
 ) {
     androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize()) {
         profiles.forEach { profile ->
@@ -768,6 +794,7 @@ private fun DeviceProjectList(
                             projectWithSessions(
                                 profile, project, state, density, favorites, projectErrors,
                                 onOpen, onDelete, onToggleFavorite, onExpandProject, onCollapseProject, onToggleSection,
+                                viewMode,  // 20261220 新增：传递视图模式
                             )
                         }
                     }
@@ -794,6 +821,8 @@ private fun LazyListScope.projectWithSessions(
     onExpandProject: (profileId: String, projectId: String) -> Unit,
     onCollapseProject: () -> Unit,
     onToggleSection: (key: String) -> Unit,
+    // 20261220 新增：视图模式（TIME=时间视图，PROJECT=项目组织视图）
+    viewMode: ViewMode = ViewMode.TIME,
 ) {
     val key = "${profile.id}:${project.id}"
     val expanded = state.expandedProject == key
@@ -892,7 +921,7 @@ private fun LazyListScope.projectWithSessions(
             )
         }
     } else {
-        val dayGroups = groupBySessionGroupThenDay(keySessions.map { AggregatedSession(it, profile, projectId = project.id) })
+        val dayGroups = groupSessionsByMode(keySessions.map { AggregatedSession(it, profile, projectId = project.id) }, viewMode)
         val withHeaders = showDayHeaders(dayGroups)
         dayGroups.forEach { (day, list) ->
             val dk = sectionKeyForDay(profile.id, project.id, day)
@@ -1072,10 +1101,11 @@ private fun SessionGroupedList(
     onOpen: (AggregatedSession) -> Unit,
     onDelete: (AggregatedSession) -> Unit,
     onToggleFavorite: (AggregatedSession) -> Unit,
+    // 20261220 新增：视图模式（TIME=时间视图，PROJECT=项目组织视图）
+    viewMode: ViewMode = ViewMode.TIME,
 ) {
-    // 20261214: 优先按桌面会话分组（如"1.常用"/"2.不常用"）分组；未分组的会话回退按日期分组。
-    // 这样 GC 看到的分组与桌面侧会话分组树一致，而非只看日期。
-    val grouped = remember(sessions) { groupBySessionGroupThenDay(sessions) }
+    // 20261220 双视图改造：按 viewMode 分组（TIME=日期分组，PROJECT=按 group 分组）
+    val grouped = remember(sessions, viewMode) { groupSessionsByMode(sessions, viewMode) }
     val vPad = if (density == DensityPreset.COMPACT) 2.dp else 4.dp
     val listState = rememberLazyListState()
     // 当前会话自动定位（仅首次进入时）
@@ -1118,27 +1148,42 @@ private fun SessionGroupedList(
     }
 }
 
+/** 会话列表视图模式（20261220 新增）：时间视图（今天/昨天/更早）vs 项目组织视图（按 group 分组） */
+enum class ViewMode {
+    TIME,      // 时间视图：按日期分组（今天/昨天/更早）
+    PROJECT,   // 项目组织视图：按桌面会话分组（organization.Group）
+}
+
 /** 按日期分组（今天/昨天/更早）——会话名格式：YYYYMMDD-HHMMSS.xxx-model。项目里的会话也用它分组（见 ProjectSections.kt） */
 /**
- * 按桌面会话分组（organization.Group.Title）优先分组；未分组的会话回退按日期分组。
- * 20261214: 与桌面侧会话分组树对齐（用户拍板 C 方案）。
- * 返回的每组标题：有 group 用 group 名，无 group 用日期标签（今天/昨天/更早）。
+ * 会话分组（20261220 双视图改造）：
+ * - TIME 模式：全部按日期分组（今天/昨天/更早）
+ * - PROJECT 模式：按桌面会话分组（organization.Group.Title）优先，未分组的回退按日期
+ *
+ * 返回的每组标题：PROJECT 模式有 group 用 group 名，无 group 用日期标签；TIME 模式全部用日期标签。
  */
-internal fun groupBySessionGroupThenDay(sessions: List<AggregatedSession>): List<Pair<String, List<AggregatedSession>>> {
-    val filed = mutableListOf<AggregatedSession>()
-    val unfiled = mutableListOf<AggregatedSession>()
-    sessions.forEach { if (it.session.group.isNotBlank()) filed.add(it) else unfiled.add(it) }
-    // 分组名保持 roster 顺序（organization.Group 的录入顺序）
-    val byGroup = linkedMapOf<String, MutableList<AggregatedSession>>()
-    filed.forEach {
-        val g = it.session.group.trim()
-        byGroup.getOrPut(g) { mutableListOf() }.add(it)
+internal fun groupSessionsByMode(
+    sessions: List<AggregatedSession>,
+    mode: ViewMode,
+): List<Pair<String, List<AggregatedSession>>> {
+    return when (mode) {
+        ViewMode.TIME -> groupByDay(sessions)  // 时间视图：全部按日期分组
+        ViewMode.PROJECT -> {
+            // 项目组织视图：按 group 分组优先，未分组的回退按日期
+            val filed = mutableListOf<AggregatedSession>()
+            val unfiled = mutableListOf<AggregatedSession>()
+            sessions.forEach { if (it.session.group.isNotBlank()) filed.add(it) else unfiled.add(it) }
+            val byGroup = linkedMapOf<String, MutableList<AggregatedSession>>()
+            filed.forEach {
+                val g = it.session.group.trim()
+                byGroup.getOrPut(g) { mutableListOf() }.add(it)
+            }
+            val out = mutableListOf<Pair<String, List<AggregatedSession>>>()
+            byGroup.forEach { (label, list) -> out.add(label to list) }
+            out.addAll(groupByDay(unfiled))
+            out
+        }
     }
-    val out = mutableListOf<Pair<String, List<AggregatedSession>>>()
-    byGroup.forEach { (label, list) -> out.add(label to list) }
-    // 未分组的回退按日期分组，追加在最后
-    out.addAll(groupByDay(unfiled))
-    return out
 }
 
 internal fun groupByDay(sessions: List<AggregatedSession>): List<Pair<String, List<AggregatedSession>>> {
