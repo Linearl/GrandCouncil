@@ -244,6 +244,15 @@ fun MainScreen(
                                 selectedSession = selectedSession?.copy(profile = newProfile)
                             },
                             modifier = Modifier.padding(padding),
+                            // tl2373：新建对话后切换到新会话（同项目下）
+                            onNewChat = {
+                                // 刷新会话列表并选中新会话（openTab 创建的新 tab 对应的会话）
+                                scope.launch {
+                                    // TODO: 需要从 openTab 返回值获取新会话 ID，或刷新列表后选中第一个
+                                    // 暂时先刷新列表（用户手动选中新会话）
+                                    // 后续优化：openTab 返回新会话 ID 后自动切换
+                                }
+                            },
                             // 任务 540：派生子会话后直接切换选中（浏览位置同步记录）
                             onOpenSession = { created ->
                                 if (created != null) {

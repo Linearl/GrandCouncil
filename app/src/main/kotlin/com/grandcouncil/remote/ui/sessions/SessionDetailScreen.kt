@@ -1894,8 +1894,12 @@ private fun rememberAutoScrollFollower(
  * （rx levels: auto/none/minimal/low/medium/high/xhigh/max/ultra 等，GC 不硬编码翻译）
  */
 private fun effortLabel(level: String): String = when (level) {
+    "disabled" -> "关闭"
     "auto" -> "自动"
-    else -> level.replaceFirstChar { it.uppercase() }  // 英文原样（首字母大写）
+    "low" -> "轻"
+    "high" -> "高"
+    "max" -> "超重"
+    else -> level.replaceFirstChar { it.uppercase() }  // 兜底英文原样（首字母大写）
 }
 
 /**
