@@ -642,8 +642,11 @@ class SessionDetailViewModel(
     /** tl2353 修复：加载可用模型列表（GET /models），填充 availableModels + 标注当前模型 + effort 候选 */
     private suspend fun loadAvailableModels() {
         // tl2374：models 是 serve 项目级端点，代理模式 baseUrl 是根需带 projectId 拼 /p/<id>/
-        repository.models(profile, profile.projectId).onSuccess { entries ->
-            val options = entries.filter { it.active }.map { entry ->
+        // tl2383 修复：profile.projectId 为 null 时兜底 "global"（虚拟项目 /p/global/models 已支持）
+        val projectId = profile.projectId?.takeIf { it.isNotBlank() } ?: "global"
+        repository.models(profile, projectId).onSuccess { entries ->
+            // tl2383：不只 active——rx 返回的模型多数 active=false 但都是可用模型，全量展示
+            val options = entries.map { entry ->
                 ModelOption(
                     id = entry.ref,
                     name = entry.model.ifBlank { entry.ref },
