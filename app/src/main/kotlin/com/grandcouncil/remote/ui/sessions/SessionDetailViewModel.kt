@@ -232,7 +232,8 @@ class SessionDetailViewModel(
 
     private val _uiState = MutableStateFlow(SessionDetailUiState())
 
-    /** tl2354: 乐观用户消息保留窗口（毫秒）——超过视为已落盘/异常，不再保留防双绘 */
+    /** tl2354: 乐观用户消息保留窗口（毫秒）——超过视为已落盘/异常，不再保留防双绘
+     *  20261220 修复：回合期间（running=true）用户消息丢失——延长保留窗口到 120s 覆盖长回合 */
     private val OPTIMISTIC_KEEP_MS = 120_000L
     val uiState: StateFlow<SessionDetailUiState> = _uiState.asStateFlow()
 
