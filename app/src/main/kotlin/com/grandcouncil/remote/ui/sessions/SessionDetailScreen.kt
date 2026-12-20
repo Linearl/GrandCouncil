@@ -421,6 +421,11 @@ fun SessionDetailScreen(
                     onSelectModel = { viewModel.selectModel(it) },
                     approvalMode = state.approvalMode,
                     onApprovalModeChange = { viewModel.setApprovalMode(it) },
+                    collaborationMode = state.collaborationMode,
+                    goal = state.goal,
+                    onSelectCollaboration = { mode, goalText, autopilot ->
+                        viewModel.setCollaborationMode(mode, goalText, autopilot)
+                    },
                     // GC-22 远程附件：上传中禁发（fail-closed）；就绪后 @ref 随下条消息发送
                     attachmentUploading = state.attachmentUploading,
                     attachmentRef = state.attachmentRef,
@@ -862,6 +867,10 @@ private fun InputBar(
     onSelectModel: (String) -> Unit,
     approvalMode: String?,
     onApprovalModeChange: (ApprovalMode) -> Unit,
+    /** tl2380：协作模式（normal/plan/goal/autopilot，合成标签 plan>goal>autopilot>normal） */
+    collaborationMode: String,
+    goal: String,
+    onSelectCollaboration: (CollaborationMode, String, Boolean) -> Unit,  // (mode, goalText, autopilot)
     /** GC-22 远程附件：上传中（fail-closed 禁发）/ 已就绪 @ref / 选图回调 */
     attachmentUploading: Boolean,
     attachmentRef: String?,
@@ -904,6 +913,55 @@ private fun InputBar(
                     animationSpec = tween(200),
                     label = "webBg",
                 )
+                // tl2380：协作模式选择器（normal/plan/goal/autopilot，合成标签 plan>goal>autopilot>normal）
+                var collabMenu by remember { mutableStateOf(false) }
+                val currentCollab = CollaborationMode.entries.firstOrNull { it.wire == collaborationMode }
+                    ?: CollaborationMode.NORMAL
+                Box {
+                    ToolEmojiButton(
+                        emoji = "🎯",
+                        label = "协作模式",
+                        stateDescription = currentCollab.label,
+                        enabled = !readOnly,
+                        background = if (collaborationMode != CollaborationMode.NORMAL.wire)
+                            MaterialTheme.colorScheme.tertiaryContainer else Color.Transparent,
+                        contentAlpha = if (readOnly) 0.4f else 1f,
+                        onClick = { collabMenu = true },
+                        onLongClick = {
+                            Toast.makeText(context, "协作模式：${currentCollab.label}", Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                    DropdownMenu(expanded = collabMenu, onDismissRequest = { collabMenu = false }) {
+                        CollaborationMode.entries.forEach { mode ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(mode.label)
+                                        Text(
+                                            when (mode) {
+                                                CollaborationMode.NORMAL -> "普通模式"
+                                                CollaborationMode.PLAN -> "计划模式（执行-规划）"
+                                                CollaborationMode.GOAL -> "目标模式（带目标文本）"
+                                                CollaborationMode.AUTOPILOT -> "自动驾驶（无人值守，偏好未开静默回落）"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    onSelectCollaboration(mode, goal, mode == CollaborationMode.AUTOPILOT)
+                                    collabMenu = false
+                                },
+                                trailingIcon = {
+                                    if (mode.wire == collaborationMode) {
+                                        Icon(Icons.Default.Check, contentDescription = "当前")
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
                 // 思考档位（文档 §2.4）：只留图标，长按提示当前档位；服务不支持时置灰
                 ToolEmojiButton(
                     emoji = "💭",
