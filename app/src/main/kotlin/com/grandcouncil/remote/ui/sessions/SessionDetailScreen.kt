@@ -486,7 +486,8 @@ fun SessionDetailScreen(
                 if (session != null && !state.newSessionBusy) {
                     IconButton(
                         onClick = { viewModel.newSession { tabEntry -> onNewChat(tabEntry) } },
-                        enabled = !state.running,
+                        // 20261220 修复问题 4b：允许在会话运行时新建对话（原来 enabled=!state.running 导致无反应）
+                        enabled = true,
                     ) {
                         Text("💬＋", style = MaterialTheme.typography.bodyMedium)
                     }
