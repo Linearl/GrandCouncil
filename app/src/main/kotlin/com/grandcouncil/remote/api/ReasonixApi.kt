@@ -76,6 +76,10 @@ interface ReasonixApi {
     @POST("submit")
     suspend fun submit(@Body body: JsonObject): retrofit2.Response<Unit>
 
+    /** POST /model — 切换模型（rx runtime_http.go:13-31，body {ref: "<model_ref>"}，成功 204） */
+    @POST("model")
+    suspend fun switchModel(@Body body: JsonObject): retrofit2.Response<Unit>
+
     /** POST /cancel — 取消当前回合（serve 成功时回 204，不带响应体） */
     @POST("cancel")
     suspend fun cancel(@Body body: JsonObject = JsonObject(emptyMap())): Unit

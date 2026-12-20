@@ -276,11 +276,12 @@ class SessionRepository {
     suspend fun switchModel(profile: ConnectionProfile, ref: String, projectId: String? = null): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                // tl2383: submit 是项目级端点，带 projectId 拼 /p/<id>/（同 models 修法）
+                // 20261220 修复问题 1：改用 POST /model 接口（rx runtime_http.go:13-31）
+                // 原来用 POST /submit 发 "/model <ref>" 命令，但 rx 端可能返回错误
                 val pid = projectId?.takeIf { it.isNotBlank() } ?: profile.projectId?.takeIf { it.isNotBlank() } ?: "global"
                 val p = profile.copy(projectId = pid)
-                val resp = HttpClientFactory.createApi(p).submit(
-                    buildJsonObject { put("input", JsonPrimitive("/model $ref")) },
+                val resp = HttpClientFactory.createApi(p).switchModel(
+                    buildJsonObject { put("ref", JsonPrimitive(ref)) },
                 )
                 if (!resp.isSuccessful) error("HTTP ${resp.code()}")
             }.map { }
