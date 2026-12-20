@@ -658,17 +658,17 @@ class SessionDetailViewModel(
         val projectId = profile.projectId?.takeIf { it.isNotBlank() } ?: "global"
         android.util.Log.d("GC-Models", "loadAvailableModels: projectId=$projectId, profile.baseUrl=${profile.baseUrl}")
         repository.models(profile, projectId).onSuccess { entries ->
-            android.util.Log.d("GC-Models", "models success: ${entries.size} entries")
-            // tl2383：不只 active——rx 返回的模型多数 active=false 但都是可用模型，全量展示
-            val options = entries.map { entry ->
+            android.util.Log.d("GC-Models", "models success: ${entries.size} entries, active=${entries.count { it.active }}")
+            // tl2383：只显示 active=true 的模型（rx「实际启用」）——其他是配置里有但未启用的（中转站/旧系列）
+            val options = entries.filter { it.active }.map { entry ->
                 ModelOption(
                     id = entry.ref,
                     name = entry.model.ifBlank { entry.ref },
                     description = entry.provider,
                 )
             }
-            val currentEntry = entries.firstOrNull { it.default }
-                ?: entries.firstOrNull()
+            val currentEntry = entries.firstOrNull { it.default && it.active }
+                ?: entries.firstOrNull { it.active }
             val current = currentEntry?.ref ?: _uiState.value.currentModel
             // tl2375：当前模型的 effort 候选（entry.effort.levels，auto 先行；supported=false/空=不支持）
             val effort = currentEntry?.effort

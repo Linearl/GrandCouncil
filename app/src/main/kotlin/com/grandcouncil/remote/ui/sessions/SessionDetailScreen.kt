@@ -988,6 +988,7 @@ private fun InputBar(
                     DropdownMenu(
                         expanded = modelMenu,
                         onDismissRequest = { modelMenu = false },
+                        modifier = Modifier.heightIn(max = 400.dp),  // tl2383: 限高，模型多时滚动
                     ) {
                         // tl2383: 按 provider 二级展开（provider 标题 + 该 provider 的模型列表）
                         val modelsByProvider = availableModels.groupBy { it.description }
