@@ -157,6 +157,7 @@ fun SessionDetailScreen(
     profile: ConnectionProfile,
     session: RemoteSession?,
     modifier: Modifier = Modifier,
+    defaultModel: String? = null,  // B+C：新会话默认模型（用于标注）
     onNewChat: () -> Unit = {},
     /** 任务 540：派生成功后导航进子会话（null=列表尚未刷新，仅提示） */
     onOpenSession: (RemoteSession?) -> Unit = {},
@@ -416,6 +417,7 @@ fun SessionDetailScreen(
                     effortUnsupported = state.effortUnsupported,
                     onOpenEffort = { effortSheetOpen = true },
                     currentModel = state.currentModel,
+                    defaultModel = state.defaultModel,  // B+C：新会话默认模型（用于标注）
                     availableModels = state.availableModels,
                     onSelectModel = { viewModel.selectModel(it) },
                     approvalMode = state.approvalMode,
@@ -861,6 +863,7 @@ private fun InputBar(
     effortUnsupported: Boolean,
     onOpenEffort: () -> Unit,
     currentModel: String,
+    defaultModel: String? = null,  // B+C：新会话默认模型（用于标注）
     availableModels: List<ModelOption>,
     onSelectModel: (String) -> Unit,
     approvalMode: String?,
@@ -973,10 +976,17 @@ private fun InputBar(
                 var modelMenu by remember { mutableStateOf(false) }
                 val currentModelOption = availableModels.find { it.id == currentModel } ?: availableModels.firstOrNull()
                 Box {
+                    // B+C（20261220）：标注「当前选中」vs「新会话默认」
+                    val stateDesc = buildString {
+                        append(currentModelOption?.name ?: "未知模型")
+                        if (defaultModel != null && currentModel != defaultModel) {
+                            append("（新会话默认：${availableModels.find { it.id == defaultModel }?.name ?: defaultModel}）")
+                        }
+                    }
                     ToolEmojiButton(
                         emoji = "🤖",
                         label = "模型",
-                        stateDescription = currentModelOption?.name ?: "未知模型",
+                        stateDescription = stateDesc,
                         enabled = !readOnly,
                         background = if (currentModel != "mimo-v2.6-pro") MaterialTheme.colorScheme.tertiaryContainer else Color.Transparent,
                         contentAlpha = if (readOnly) 0.4f else 1f,

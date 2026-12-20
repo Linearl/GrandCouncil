@@ -87,6 +87,8 @@ data class SessionDetailUiState(
     val input: String = "",
     /** tl2353: 当前选择的模型 ID */
     val currentModel: String = "mimo-v2.6-pro",
+    /** B+C（20261220）: rx 新会话默认模型（/models current，用于 UI 标注「新会话默认」） */
+    val defaultModel: String? = null,
     /** tl2353: 可用模型列表 */
     val availableModels: List<ModelOption> = emptyList(),
     /** tl2353: 模型切换是否生效中 */
@@ -669,12 +671,16 @@ class SessionDetailViewModel(
             }
             val currentEntry = entries.firstOrNull { it.default && it.active }
                 ?: entries.firstOrNull { it.active }
+            // B+C（20261220 拍板）：GC initial currentModel 从 rx /models current 取（消除硬编码）
+            // rx current = 新会话默认模型（DefaultModel），GC UI 显示「当前选中」
             val current = currentEntry?.ref ?: _uiState.value.currentModel
+            val rxDefault = entries.firstOrNull { it.default && it.active }?.ref
             // tl2375：当前模型的 effort 候选（entry.effort.levels，auto 先行；supported=false/空=不支持）
             val effort = currentEntry?.effort
             _uiState.value = _uiState.value.copy(
                 availableModels = options,
                 currentModel = current,
+                defaultModel = rxDefault,  // B+C：rx 新会话默认模型（用于 UI 标注）
                 effortLevels = if (effort?.supported == true && effort.levels.isNotEmpty()) {
                     effort.levels
                 } else {
