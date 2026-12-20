@@ -1922,6 +1922,7 @@ private fun EffortSheet(
         "disabled" to "关闭",
         "auto" to "自动",
         "low" to "轻",
+        "medium" to "中",
         "high" to "高",
         "max" to "超重",
     )
