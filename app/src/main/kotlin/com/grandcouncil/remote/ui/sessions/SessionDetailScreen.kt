@@ -411,8 +411,7 @@ fun SessionDetailScreen(
                         }
                     },
                     onStop = { viewModel.cancel() },
-                    webSearchEnabled = state.webSearchEnabled,
-                    onToggleWebSearch = { viewModel.setWebSearch(!state.webSearchEnabled) },
+                    // tl2375：联网开关已移除（用户 20261219 判断实际不需要）
                     effortLabel = effortLabel(state.effortLevel),
                     effortUnsupported = state.effortUnsupported,
                     onOpenEffort = { effortSheetOpen = true },
@@ -857,8 +856,7 @@ private fun InputBar(
     onInput: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
-    webSearchEnabled: Boolean,
-    onToggleWebSearch: () -> Unit,
+    // tl2375：联网开关已移除（用户 20261219 判断实际不需要）
     effortLabel: String,
     effortUnsupported: Boolean,
     onOpenEffort: () -> Unit,
@@ -895,24 +893,12 @@ private fun InputBar(
     ) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             // ---- 工具行：思考档位 / 审批模式 / 语音 ----
-            // tl2375：移除联网开关（用户 20261219 判断实际不需要）
+            // tl2375：移除联网开关（用户 20261219 判断实际不需要）——配色变量随按钮删除
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                val webColor by animateColorAsState(
-                    targetValue = if (webSearchEnabled) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurface,
-                    animationSpec = tween(200),
-                    label = "webColor",
-                )
-                val webBg by animateColorAsState(
-                    targetValue = if (webSearchEnabled) MaterialTheme.colorScheme.primaryContainer
-                    else Color.Transparent,
-                    animationSpec = tween(200),
-                    label = "webBg",
-                )
                 // tl2380：协作模式选择器（normal/plan/goal/autopilot，合成标签 plan>goal>autopilot>normal）
                 var collabMenu by remember { mutableStateOf(false) }
                 val currentCollab = CollaborationMode.entries.firstOrNull { it.wire == collaborationMode }
@@ -1134,7 +1120,6 @@ private fun InputBar(
                         Text(
                             when {
                                 readOnly -> "点右侧「接管」后即可在此输入"
-                                webSearchEnabled -> "🌐 已开启联网 · 回复或输入指令…"
                                 else -> "回复或输入指令…"
                             },
                         )
