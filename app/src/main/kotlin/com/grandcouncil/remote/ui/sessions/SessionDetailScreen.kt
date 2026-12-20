@@ -158,7 +158,7 @@ fun SessionDetailScreen(
     session: RemoteSession?,
     modifier: Modifier = Modifier,
     defaultModel: String? = null,  // B+C：新会话默认模型（用于标注）
-    onNewChat: () -> Unit = {},
+    onNewChat: (tabEntry: com.grandcouncil.remote.api.dto.TabListEntryDto?) -> Unit = {},
     /** 任务 540：派生成功后导航进子会话（null=列表尚未刷新，仅提示） */
     onOpenSession: (RemoteSession?) -> Unit = {},
     /** 任务 702 B⑤：系统分享进入时预填输入框（仅首次组合生效，一次性） */
@@ -470,7 +470,7 @@ fun SessionDetailScreen(
                             viewModel.closeRemoteTab { success ->
                                 if (success) {
                                     Toast.makeText(context, "已关闭桌面标签页", Toast.LENGTH_SHORT).show()
-                                    onNewChat()
+                                    onNewChat(null)  // 关闭标签页后无新会话，传 null
                                 }
                             }
                         },
@@ -485,7 +485,7 @@ fun SessionDetailScreen(
                 }
                 if (session != null && !state.newSessionBusy) {
                     IconButton(
-                        onClick = { viewModel.newSession { onNewChat() } },
+                        onClick = { viewModel.newSession { tabEntry -> onNewChat(tabEntry) } },
                         enabled = !state.running,
                     ) {
                         Text("💬＋", style = MaterialTheme.typography.bodyMedium)

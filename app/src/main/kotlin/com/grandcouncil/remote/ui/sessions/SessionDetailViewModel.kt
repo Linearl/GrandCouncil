@@ -1294,7 +1294,7 @@ class SessionDetailViewModel(
      * 右上角「新建对话」（对标 rikkahub New Message）：POST /new 创建空会话。
      * serve 忙碌时 500 → 提示 + 轮询 status 至空闲后自动重试（§1.3）。
      */
-    fun newSession(onDone: () -> Unit) {
+    fun newSession(onDone: (tabEntry: com.grandcouncil.remote.api.dto.TabListEntryDto?) -> Unit) {
         // tl2373 扩：代理模式走 openTab（在当前会话所在项目新建桌面 tab），直连走 POST /new
         if (true /* tl2372: 恒代理 */) {
             viewModelScope.launch {
@@ -1307,9 +1307,10 @@ class SessionDetailViewModel(
                     projectId = if (projectId == "global") null else projectId,
                     workspaceRoot = null, topicId = null, sessionPath = null,
                 ).fold(
-                    onSuccess = {
+                    onSuccess = { tabEntry ->
                         _uiState.value = _uiState.value.copy(newSessionBusy = false)
-                        onDone()
+                        // tl2373：openTab 返回新 tab 的 sessionName/sessionPath，传给 onDone 用于切换
+                        onDone(tabEntry)
                     },
                     onFailure = { e ->
                         // tl2373：失败用 actionNotice（可见反馈），statusText 可能被覆盖看不到
@@ -1317,6 +1318,7 @@ class SessionDetailViewModel(
                             newSessionBusy = false,
                             actionNotice = "新建对话失败：${e.message ?: "未知错误"}",
                         )
+                        onDone(null)
                     },
                 )
             }
@@ -1327,7 +1329,7 @@ class SessionDetailViewModel(
             val result = repository.newSession(profile)
             if (result.isSuccess) {
                 _uiState.value = _uiState.value.copy(newSessionBusy = false)
-                onDone()
+                onDone(null)  // 直连模式无 tabEntry，传 null
                 return@launch
             }
             // 失败：忙碌（500）→ 提示 + 轮询重试（最多 3 次，间隔 2s）
@@ -1342,7 +1344,7 @@ class SessionDetailViewModel(
                     val retry = repository.newSession(profile)
                     if (retry.isSuccess) {
                         _uiState.value = _uiState.value.copy(statusText = "")
-                        onDone()
+                        onDone(null)  // 直连模式无 tabEntry，传 null
                         return@launch
                     }
                 }

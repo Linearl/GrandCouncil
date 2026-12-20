@@ -245,12 +245,26 @@ fun MainScreen(
                             },
                             modifier = Modifier.padding(padding),
                             // tl2373：新建对话后切换到新会话（同项目下）
-                            onNewChat = {
-                                // 刷新会话列表并选中新会话（openTab 创建的新 tab 对应的会话）
-                                scope.launch {
-                                    // TODO: 需要从 openTab 返回值获取新会话 ID，或刷新列表后选中第一个
-                                    // 暂时先刷新列表（用户手动选中新会话）
-                                    // 后续优化：openTab 返回新会话 ID 后自动切换
+                            onNewChat = { tabEntry ->
+                                if (tabEntry != null) {
+                                    // openTab 返回新 tab 信息，构造 RemoteSession 并切换
+                                    scope.launch {
+                                        val latest = runCatching {
+                                            ConnectionStore(appContext).profiles.first()
+                                                .firstOrNull { it.id == selected.profile.id }
+                                        }.getOrNull() ?: selected.profile
+                                        // 构造新会话对象（从 tabEntry 提取 sessionName/sessionPath）
+                                        val newSession = RemoteSession(
+                                            id = tabEntry.sessionName ?: tabEntry.tabId,
+                                            title = tabEntry.title.ifBlank { "新对话" },
+                                            turns = 0,
+                                            isCurrent = true,
+                                            agent = AgentType.MIMO_CODE,
+                                            path = tabEntry.sessionPath ?: "",
+                                        )
+                                        selectedSession = AggregatedSession(newSession, latest)
+                                        rememberPosition(latest, newSession.id)
+                                    }
                                 }
                             },
                             // 任务 540：派生子会话后直接切换选中（浏览位置同步记录）
