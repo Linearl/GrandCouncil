@@ -266,7 +266,8 @@ class SessionRepository {
         withContext(Dispatchers.IO) {
             runCatching {
                 val p = if (projectId.isNullOrBlank()) profile else profile.copy(projectId = projectId)
-                HttpClientFactory.createApi(p).models()
+                // tl2383：rx /models 返回对象（含 models 数组），非数组——取 .models
+                HttpClientFactory.createApi(p).models().models
             }
         }
 

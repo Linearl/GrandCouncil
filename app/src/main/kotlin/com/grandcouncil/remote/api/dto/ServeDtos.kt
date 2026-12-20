@@ -169,6 +169,15 @@ object ServeEventKind {
     const val TURN_DONE = "turn_done"
 }
 
+/** tl2383: GET /models 响应（对象含 models 数组+current/default）——GC 端 models() 期望数组但 rx 返回对象 */
+@Serializable
+data class ModelsResponseDto(
+    val current: String = "",
+    val label: String = "",
+    val default: String = "",
+    val models: List<ModelEntryDto> = emptyList(),
+)
+
 /** GET /models 响应元素（serve.go:1258 modelEntry） */
 @Serializable
 data class ModelEntryDto(
@@ -190,7 +199,7 @@ data class ModelEffortDto(
     /** effort 候选档位（auto 先行，恒非 null；不会被 honour 的档位不进此列表） */
     val levels: List<String> = emptyList(),
     /** 别名折叠（键集对齐 rx EffortDomainView） */
-    val aliasFold: Map<String, String> = emptyMap(),
+    val aliasFold: Boolean = false,  // tl2383: rx 返回布尔（非对象），别名折叠标志
 )
 
 /** GET /capabilities 响应（任务 540：实验能力经此下发；老 serve 无新字段也能解析） */

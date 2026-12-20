@@ -7,6 +7,7 @@ import com.grandcouncil.remote.api.dto.AttachmentRefDto
 import com.grandcouncil.remote.api.dto.ProjectEntryDto
 import com.grandcouncil.remote.api.dto.ProjectSessionsDto
 import com.grandcouncil.remote.api.dto.ModelEntryDto
+import com.grandcouncil.remote.api.dto.ModelsResponseDto
 import com.grandcouncil.remote.api.dto.SessionEntryDto
 import com.grandcouncil.remote.api.dto.StatusDto
 import com.grandcouncil.remote.api.dto.TabListEntryDto
@@ -157,9 +158,9 @@ interface ReasonixApi {
     @POST("plan")
     suspend fun plan(@Body body: JsonObject): Unit
 
-    /** GET /models — 模型列表（ref/kind/active/default） */
+    /** GET /models — 模型列表（对象含 models 数组+current/default；tl2383 修：rx 返回对象非数组） */
     @GET("models")
-    suspend fun models(): List<ModelEntryDto>
+    suspend fun models(): ModelsResponseDto
 
     // ---- 桌面代理模式（tl2222：/tabs 系列，网关根级端点）----
 

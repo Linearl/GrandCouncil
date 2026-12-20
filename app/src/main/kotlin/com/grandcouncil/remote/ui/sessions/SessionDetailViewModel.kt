@@ -644,7 +644,9 @@ class SessionDetailViewModel(
         // tl2374：models 是 serve 项目级端点，代理模式 baseUrl 是根需带 projectId 拼 /p/<id>/
         // tl2383 修复：profile.projectId 为 null 时兜底 "global"（虚拟项目 /p/global/models 已支持）
         val projectId = profile.projectId?.takeIf { it.isNotBlank() } ?: "global"
+        android.util.Log.d("GC-Models", "loadAvailableModels: projectId=$projectId, profile.baseUrl=${profile.baseUrl}")
         repository.models(profile, projectId).onSuccess { entries ->
+            android.util.Log.d("GC-Models", "models success: ${entries.size} entries")
             // tl2383：不只 active——rx 返回的模型多数 active=false 但都是可用模型，全量展示
             val options = entries.map { entry ->
                 ModelOption(
@@ -668,8 +670,9 @@ class SessionDetailViewModel(
                 },
                 effortUnsupported = effort?.supported != true,
             )
-        }.onFailure {
+        }.onFailure { e ->
             // 拉取失败不阻塞主流程（模型菜单空，但会话可正常用）
+            android.util.Log.e("GC-Models", "models failed: ${e.message}", e)
         }
     }
 
