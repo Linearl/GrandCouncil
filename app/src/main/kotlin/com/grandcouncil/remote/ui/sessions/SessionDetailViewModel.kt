@@ -632,7 +632,9 @@ class SessionDetailViewModel(
         val previous = _uiState.value.approvalMode
         _uiState.value = _uiState.value.copy(approvalMode = mode.wire, actionNotice = null)
         viewModelScope.launch {
-            repository.setApprovalMode(profile, mode.wire).onFailure {
+            repository.setApprovalMode(profile, mode.wire).onFailure { e ->
+                // 20261220 修复：记录错误日志，便于排查问题 3
+                android.util.Log.e("GC-Approval", "setApprovalMode failed: mode=${mode.wire}, error=${e.message}", e)
                 // 仅当期间用户没有再切到别的档位时才回滚，避免覆盖更新的选择
                 if (_uiState.value.approvalMode == mode.wire) {
                     _uiState.value = _uiState.value.copy(approvalMode = previous)
