@@ -662,16 +662,18 @@ class SessionDetailViewModel(
         android.util.Log.d("GC-Models", "loadAvailableModels: projectId=$projectId, profile.baseUrl=${profile.baseUrl}")
         repository.models(profile, projectId).onSuccess { entries ->
             android.util.Log.d("GC-Models", "models success: ${entries.size} entries, active=${entries.count { it.active }}")
-            // tl2383：只显示 active=true 的模型（rx「实际启用」）——其他是配置里有但未启用的（中转站/旧系列）
-            val options = entries.filter { it.active }.map { entry ->
+            // 20261220 修复：rx active 语义是「当前正在使用」不是「可用」——改不过滤，显示全部配置可用模型
+            // rx 已过滤 Hidden provider（tl2400），这里只需显示所有返回的模型
+            val options = entries.map { entry ->
                 ModelOption(
                     id = entry.ref,
                     name = entry.model.ifBlank { entry.ref },
                     description = entry.provider,
                 )
             }
-            val currentEntry = entries.firstOrNull { it.default && it.active }
+            val currentEntry = entries.firstOrNull { it.default }
                 ?: entries.firstOrNull { it.active }
+                ?: entries.firstOrNull()
             // B+C（20261220 拍板）：GC initial currentModel 从 rx /models current 取（消除硬编码）
             // rx current = 新会话默认模型（DefaultModel），GC UI 显示「当前选中」
             val current = currentEntry?.ref ?: _uiState.value.currentModel
