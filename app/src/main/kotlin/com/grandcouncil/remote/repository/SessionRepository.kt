@@ -273,10 +273,13 @@ class SessionRepository {
 
     /** 切换模型（serve 拦截 submit 的 /model <ref> 斜杠命令）。
      *  tl538a 同族：非 2xx 同样转 failure（原形态失败被吞）。 */
-    suspend fun switchModel(profile: ConnectionProfile, ref: String): Result<Unit> =
+    suspend fun switchModel(profile: ConnectionProfile, ref: String, projectId: String? = null): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val resp = HttpClientFactory.createApi(profile).submit(
+                // tl2383: submit 是项目级端点，带 projectId 拼 /p/<id>/（同 models 修法）
+                val pid = projectId?.takeIf { it.isNotBlank() } ?: profile.projectId?.takeIf { it.isNotBlank() } ?: "global"
+                val p = profile.copy(projectId = pid)
+                val resp = HttpClientFactory.createApi(p).submit(
                     buildJsonObject { put("input", JsonPrimitive("/model $ref")) },
                 )
                 if (!resp.isSuccessful) error("HTTP ${resp.code()}")

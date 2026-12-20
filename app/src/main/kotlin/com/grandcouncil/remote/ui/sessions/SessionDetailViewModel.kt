@@ -137,10 +137,17 @@ data class SessionDetailUiState(
 
 /** 审批模式三档（对应 serve ask/auto/yolo）。label 只用于界面显示，wire 是发给 serve 的协议值——改 label 不影响协议 */
 /** 工具审批模式（= rx toolApprovalMode，types.ts:1416：ask/auto/yolo 三档，无 dontAsk） */
+/**
+ * 权限模式（= rx 权限选择器 4 档，Composer.tsx:7133-7148 权威）。
+ * tl2383：对齐 rx UI——ask/auto/yolo/autopilot 4 档。
+ * autopilot 不是 toolApprovalMode 值（协议面 3 档），是 autopilot flag 合成显示——
+ * 选 autopilot 走 setCollaborationMode(autopilot)，选其他走 setApprovalMode。
+ */
 enum class ApprovalMode(val wire: String, val label: String) {
     ASK("ask", "询问"),
     AUTO("auto", "自动"),
     YOLO("yolo", "放行"),
+    AUTOPILOT("autopilot", "自动驾驶"),
 }
 
 /**
@@ -614,6 +621,11 @@ class SessionDetailViewModel(
     }
 
     fun setApprovalMode(mode: ApprovalMode) {
+        // tl2383: autopilot 不是 toolApprovalMode 值（协议面 3 档）——选 autopilot 走 collaborationMode
+        if (mode == ApprovalMode.AUTOPILOT) {
+            setCollaborationMode(CollaborationMode.AUTOPILOT)
+            return
+        }
         val previous = _uiState.value.approvalMode
         _uiState.value = _uiState.value.copy(approvalMode = mode.wire, actionNotice = null)
         viewModelScope.launch {
@@ -686,12 +698,17 @@ class SessionDetailViewModel(
         )
         viewModelScope.launch {
             // tl2353 修复：真正切换（之前只本地持久化，rx 端没切）
-            repository.switchModel(profile, modelId).fold(
+            // tl2383: switchModel 带 projectId（submit 项目级端点）
+            val projectId = profile.projectId?.takeIf { it.isNotBlank() } ?: "global"
+            android.util.Log.d("GC-ModelSwitch", "switchModel: ref=$modelId, projectId=$projectId")
+            repository.switchModel(profile, modelId, projectId).fold(
                 onSuccess = {
+                    android.util.Log.d("GC-ModelSwitch", "switchModel success: $modelId")
                     repository.saveModelSelection(profile, modelId)  // 本地持久化
                     _uiState.value = _uiState.value.copy(modelSwitching = false)
                 },
-                onFailure = {
+                onFailure = { e ->
+                    android.util.Log.e("GC-ModelSwitch", "switchModel failed: ${e.message}", e)
                     // 回滚
                     if (_uiState.value.currentModel == modelId) {
                         _uiState.value = _uiState.value.copy(currentModel = previous)

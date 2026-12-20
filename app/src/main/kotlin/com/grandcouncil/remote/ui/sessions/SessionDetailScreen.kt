@@ -989,24 +989,34 @@ private fun InputBar(
                         expanded = modelMenu,
                         onDismissRequest = { modelMenu = false },
                     ) {
-                        availableModels.forEach { model ->
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text(model.name)
-                                        Text(model.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                },
-                                onClick = {
-                                    onSelectModel(model.id)
-                                    modelMenu = false
-                                },
-                                trailingIcon = {
-                                    if (model.id == currentModel) {
-                                        Icon(Icons.Default.Check, contentDescription = "当前模型")
-                                    }
-                                },
+                        // tl2383: 按 provider 二级展开（provider 标题 + 该 provider 的模型列表）
+                        val modelsByProvider = availableModels.groupBy { it.description }
+                        modelsByProvider.forEach { (provider, models) ->
+                            // provider 标题（二级分组头）
+                            Text(
+                                provider,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp),
                             )
+                            models.forEach { model ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(model.name)
+                                        }
+                                    },
+                                    onClick = {
+                                        onSelectModel(model.id)
+                                        modelMenu = false
+                                    },
+                                    trailingIcon = {
+                                        if (model.id == currentModel) {
+                                            Icon(Icons.Default.Check, contentDescription = "当前模型")
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -1023,6 +1033,7 @@ private fun InputBar(
                             ApprovalMode.ASK -> "询问，每个操作先征求允许"
                             ApprovalMode.AUTO -> "自动，工具调用自动批准"
                             ApprovalMode.YOLO -> "放行，全部自动通过不再询问"
+                            ApprovalMode.AUTOPILOT -> "自动驾驶，无人值守"
                         },
                         enabled = !readOnly,
                         background = when (currentMode) {
@@ -1052,6 +1063,7 @@ private fun InputBar(
                                                     ApprovalMode.ASK -> " · 逐个征求允许"
                                                     ApprovalMode.AUTO -> " · 自动批准工具"
                                                     ApprovalMode.YOLO -> " · 全速放行不询问"
+                                                    ApprovalMode.AUTOPILOT -> " · 无人值守自动驾驶"
                                                 },
                                             )
                                         },
@@ -1866,12 +1878,13 @@ private fun rememberAutoScrollFollower(
 // ========== 思考档位（文档 §3.2，对标 desktop /effort） ==========
 
 /** 档位 → 按钮标签（auto 显示"自动"） */
+/**
+ * tl2383: effort 档位标签——统一英文（除「自动」），对齐 rx levels 原样
+ * （rx levels: auto/none/minimal/low/medium/high/xhigh/max/ultra 等，GC 不硬编码翻译）
+ */
 private fun effortLabel(level: String): String = when (level) {
-    "disabled" -> "关"
-    "low" -> "轻"
-    "high" -> "高"
-    "max" -> "超重"
-    else -> "自动"
+    "auto" -> "自动"
+    else -> level.replaceFirstChar { it.uppercase() }  // 英文原样（首字母大写）
 }
 
 /**
