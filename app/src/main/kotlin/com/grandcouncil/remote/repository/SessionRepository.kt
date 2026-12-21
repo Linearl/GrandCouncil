@@ -85,9 +85,14 @@ class SessionRepository {
     suspend fun getContext(profile: ConnectionProfile): Result<Pair<Int, Int>> =
         runCatching {
             val json = HttpClientFactory.createApi(profile).context(null)
+            // tl2381 稳定性：JSON 解析 fallback——字段缺失/类型错时返回 0，不 crash
             val used = (json["used"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
             val window = (json["window"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
             used to window
+        }.recoverCatching { e ->
+            // tl2381 稳定性：context 接口失败时 fallback 返回 (0, 0)，不阻塞 UI
+            android.util.Log.w("GC-Stability", "getContext failed, fallback to (0,0): ${e.message}")
+            0 to 0
         }
 
     /** 发送消息（state-changing，JSON Content-Type）。
