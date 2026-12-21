@@ -1415,6 +1415,9 @@ class SessionDetailViewModel(
         viewModelScope.launch {
             // tl2334：置 submitting 态（原卡保留、按钮禁用）
             _uiState.value = _uiState.value.copy(approvalSubmitting = true, approvalRetryable = false)
+            // tl2388：按标签页和请求号送达——携带 tabId 和 requestId
+            val tabId = _uiState.value.tabEntry?.tabId
+            val requestId = approval.id
             // 对 Result 直接做 fold（不要再用 runCatching 包一层——approve 返回的是 Result，失败不抛异常，
             // 包一层后失败会被吞掉：服务端没收到/拒绝时界面也当作已处理，审批卡片却已经消失了。
             // 用户点了「拒绝」却没拒成功，原先不会有任何提示。同机制的 submit() 见 sendOutcome。）
@@ -1425,6 +1428,9 @@ class SessionDetailViewModel(
                     put("allow", JsonPrimitive(allow))
                     if (sessionScope) put("session", JsonPrimitive(true))
                     if (persist) put("persist", JsonPrimitive(true))
+                    // tl2388：按标签页和请求号送达
+                    if (tabId != null) put("tabId", JsonPrimitive(tabId))
+                    put("requestId", JsonPrimitive(requestId))
                 },
             ).fold(
                 onSuccess = {
@@ -1437,13 +1443,29 @@ class SessionDetailViewModel(
                         )
                     }
                 },
-                onFailure = {
-                    // tl2334：失败保留原卡 + 允许重试（pending 态、retryable=true）
-                    _uiState.value = _uiState.value.copy(
-                        approvalSubmitting = false,
-                        approvalRetryable = true,
-                        actionNotice = if (allow) "允许没有提交成功，请重试" else "拒绝没有提交成功——这一步可能仍然在等待你的决定，请重试",
-                    )
+                onFailure = { e ->
+                    // tl2388：核对重连与迟到回执——409 族处理
+                    val errorMsg = e.message ?: ""
+                    val is409 = errorMsg.contains("409") || errorMsg.contains("no_pending_request") ||
+                        errorMsg.contains("turn_ended") || errorMsg.contains("stale_runtime") ||
+                        errorMsg.contains("already_resolved") || errorMsg.contains("already_decided")
+                    if (is409) {
+                        // tl2388：409 族=迟到回执/已解决，清卡不重试
+                        if (_uiState.value.pendingApproval?.id == approval.id) {
+                            _uiState.value = _uiState.value.copy(
+                                pendingApproval = null,
+                                approvalSubmitting = false,
+                                approvalRetryable = false,
+                            )
+                        }
+                    } else {
+                        // tl2334：失败保留原卡 + 允许重试（pending 态、retryable=true）
+                        _uiState.value = _uiState.value.copy(
+                            approvalSubmitting = false,
+                            approvalRetryable = true,
+                            actionNotice = if (allow) "允许没有提交成功，请重试" else "拒绝没有提交成功——这一步可能仍然在等待你的决定，请重试",
+                        )
+                    }
                 },
             )
         }
