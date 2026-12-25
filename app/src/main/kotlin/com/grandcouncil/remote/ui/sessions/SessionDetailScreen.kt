@@ -1640,6 +1640,22 @@ private fun ToolStepRow(step: ToolProcessStep, density: DensityPreset = DensityP
     )
 }
 
+/**
+ * tl2501: 处理 tool 输出中的 <compaction-summary> 标签。
+ *
+ * 问题：tool 输出含 <compaction-summary> 标签文本原样显示，导致用户看到「重复摘要」。
+ * 修复：识别并特殊渲染（折叠/高亮/忽略标签，只显示摘要内容）。
+ */
+private fun processCompactionSummary(output: String): String {
+    val regex = Regex("<compaction-summary>(.*?)</compaction-summary>", RegexOption.DOT_MATCHES_ALL)
+    val matches = regex.findAll(output)
+    if (matches.isEmpty()) return output
+    val summaries = matches.map { it.groupValues[1].trim() }.toList()
+    return if (summaries.size == 1) summaries[0] else summaries.joinToString("
+---
+")
+}
+
 /** 工具卡片（紧凑版：labelSmall 工具名 + 图标折叠 + 限高内滚；状态色：运行=琥珀/完成=绿/错误=红） */
 @Composable
 private fun ToolCard(
@@ -1723,7 +1739,7 @@ private fun ToolCard(
                     if (output.isNotEmpty()) {
                         HorizontalDivider(Modifier.padding(vertical = 4.dp))
                         Text(
-                            output.take(500),
+                            processCompactionSummary(output).take(500),
                             style = MaterialTheme.typography.bodySmall,
                             fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
