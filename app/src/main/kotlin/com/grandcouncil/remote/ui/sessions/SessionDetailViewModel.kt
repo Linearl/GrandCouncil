@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.grandcouncil.remote.api.SseClient
 import com.grandcouncil.remote.api.dto.ApprovalEventDto
+import com.grandcouncil.remote.api.dto.AskEventDto
 import com.grandcouncil.remote.api.dto.ServeEventKind
 import com.grandcouncil.remote.api.dto.ToolEventDto
 import com.grandcouncil.remote.connection.ConnectionProfile
@@ -25,7 +26,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.putJsonArray
 
 /** 工具调用状态（流式） */
 data class ChatTool(
@@ -62,6 +67,11 @@ data class SessionDetailUiState(
     val running: Boolean = false,
     val statusText: String = "",
     val pendingApproval: ApprovalEventDto? = null,
+    /** tl2497: ask 待答卡片（agent 提问；null=无待答） */
+    val pendingAsk: AskEventDto? = null,
+    /** tl2497: ask 提交中/可重试（模式对齐 approvalSubmitting/approvalRetryable） */
+    val askSubmitting: Boolean = false,
+    val askRetryable: Boolean = false,
     /** 工具审批模式：ask | auto | yolo（PC 端三档，避免被审批卡住） */
     val approvalMode: String? = null,
     /** tl2380：协作模式（normal/plan/goal/autopilot，= rx collaborationMode） */
@@ -911,6 +921,38 @@ class SessionDetailViewModel(
                         }
                     }
 
+                    // tl2497: ask 提问渲染（C 兜底 + A 待答卡片）
+                    // 之前 ask_request 在消息流 when 无分支被静默丢弃——GC 对话界面
+                    // 看不到 agent 提问（仅通知栏一眼），超时/取消后提问内容永久缺失。
+                    ServeEventKind.ASK_REQUEST -> {
+                        event.ask?.let { ask ->
+                            // C 兜底：提问渲染为消息（不丢上下文，超时/取消后仍可见）
+                            val questionText = buildString {
+                                append("💬 agent 提问")
+                                ask.questions.forEach { q ->
+                                    append("\n\n")
+                                    if (q.header.isNotBlank()) append("【${q.header}】")
+                                    append(q.prompt)
+                                    q.options.forEach { o ->
+                                        append("\n  · ${o.label}")
+                                        if (o.description.isNotBlank()) append("（${o.description}）")
+                                    }
+                                    if (q.multi) append("\n（可多选）")
+                                }
+                            }
+                            val askMsg = RemoteMessage(
+                                id = "ask-${ask.id}",
+                                role = Role.NOTICE,
+                                content = questionText,
+                            )
+                            _uiState.value = _uiState.value.copy(
+                                messages = _uiState.value.messages + askMsg,
+                                pendingAsk = ask,  // A 待答卡片
+                                statusText = "等待回答：${ask.questions.firstOrNull()?.header?.takeIf { it.isNotBlank() } ?: "agent 提问"}",
+                            )
+                        }
+                    }
+
                     ServeEventKind.NOTICE -> {
                         if (event.text.isNotEmpty()) {
                             val msg = RemoteMessage(
@@ -1089,6 +1131,34 @@ class SessionDetailViewModel(
                     _uiState.value = _uiState.value.copy(
                         pendingApproval = approval,
                         statusText = "等待审批：${approval.tool}",
+                    )
+                }
+            }
+            // tl2497: ask 提问渲染（tab wire 帧路径，与 SSE 路径同构）
+            ServeEventKind.ASK_REQUEST -> {
+                frame.ask?.let { ask ->
+                    val questionText = buildString {
+                        append("💬 agent 提问")
+                        ask.questions.forEach { q ->
+                            append("\n\n")
+                            if (q.header.isNotBlank()) append("【${q.header}】")
+                            append(q.prompt)
+                            q.options.forEach { o ->
+                                append("\n  · ${o.label}")
+                                if (o.description.isNotBlank()) append("（${o.description}）")
+                            }
+                            if (q.multi) append("\n（可多选）")
+                        }
+                    }
+                    val askMsg = RemoteMessage(
+                        id = "ask-${ask.id}",
+                        role = Role.NOTICE,
+                        content = questionText,
+                    )
+                    _uiState.value = _uiState.value.copy(
+                        messages = _uiState.value.messages + askMsg,
+                        pendingAsk = ask,
+                        statusText = "等待回答：${ask.questions.firstOrNull()?.header?.takeIf { it.isNotBlank() } ?: "agent 提问"}",
                     )
                 }
             }
@@ -1561,6 +1631,51 @@ class SessionDetailViewModel(
                             actionNotice = if (allow) "允许没有提交成功，请重试" else "拒绝没有提交成功——这一步可能仍然在等待你的决定，请重试",
                         )
                     }
+                },
+            )
+        }
+    }
+
+    /**
+     * tl2497：回答 ask 提问（POST /answer，rx question_answer.go 契约）。
+     * body {id: <ask.id>, answers: [{questionId, selected: [...]}]}
+     * 成功=204（本链路 ask 端点回 204，与 tl2388 审批链路的「从不回 204」不同——
+     * 审批走 approve 端点，ask 走 answer 端点，各自契约独立）。
+     * 模式对齐 approve：submitting 态保留原卡、成功清卡、失败可重试、迟到回执按 id 核对。
+     */
+    fun answerAsk(ask: AskEventDto, answers: Map<String, List<String>>) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(askSubmitting = true, askRetryable = false)
+            val payload = buildJsonObject {
+                put("id", JsonPrimitive(ask.id))
+                putJsonArray("answers") {
+                    answers.forEach { (questionId, selected) ->
+                        addJsonObject {
+                            put("questionId", JsonPrimitive(questionId))
+                            putJsonArray("selected") {
+                                selected.forEach { add(JsonPrimitive(it)) }
+                            }
+                        }
+                    }
+                }
+            }
+            repository.answerAsk(profile, payload).fold(
+                onSuccess = {
+                    if (_uiState.value.pendingAsk?.id == ask.id) {
+                        _uiState.value = _uiState.value.copy(
+                            pendingAsk = null,
+                            askSubmitting = false,
+                            askRetryable = false,
+                        )
+                    }
+                },
+                onFailure = { e ->
+                    android.util.Log.e("GC-Ask", "answerAsk failed: id=${ask.id}, error=${e.message}", e)
+                    _uiState.value = _uiState.value.copy(
+                        askSubmitting = false,
+                        askRetryable = true,
+                        actionNotice = "回答没有提交成功，请重试",
+                    )
                 },
             )
         }

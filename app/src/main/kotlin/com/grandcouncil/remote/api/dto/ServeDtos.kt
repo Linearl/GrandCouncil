@@ -119,6 +119,7 @@ data class ServeEventDto(
     val reasoning: String = "",
     val tool: ToolEventDto? = null,
     val approval: ApprovalEventDto? = null,
+    val ask: AskEventDto? = null,  // tl2497: ask_request 事件负载
     val err: String? = null,
     val outcome: String? = null,
     // tl2354: TURN_STARTED 事件携带用户消息（减少渲染延迟）
@@ -152,6 +153,32 @@ data class ApprovalEventDto(
     val id: String = "",
     val tool: String = "",
     val subject: String = "",
+)
+
+/** tl2497: ask_request 的 ask 字段（rx eventwire.Ask JSON 契约） */
+@Serializable
+data class AskEventDto(
+    val id: String = "",
+    val questions: List<AskQuestionDto> = emptyList(),
+    val turnId: String = "",
+    val autoDecideWaitMs: Long = 0,
+)
+
+/** tl2497: ask 的单个问题（rx eventwire.AskQuestion） */
+@Serializable
+data class AskQuestionDto(
+    val id: String = "",
+    val header: String = "",
+    val prompt: String = "",
+    val options: List<AskOptionDto> = emptyList(),
+    val multi: Boolean = false,
+)
+
+/** tl2497: ask 选项（rx eventwire.AskOption） */
+@Serializable
+data class AskOptionDto(
+    val label: String = "",
+    val description: String = "",
 )
 
 /** 事件 kind 常量（serve Web UI index.html switch 确认） */
@@ -349,6 +376,7 @@ data class TabWireFrameDto(
     val reasoning: String = "",
     val tool: ToolEventDto? = null,
     val approval: ApprovalEventDto? = null,
+    val ask: AskEventDto? = null,  // tl2497: ask_request 事件负载
     val err: String? = null,
     val outcome: String? = null,
     // tl2354: TURN_STARTED 事件携带用户消息（减少渲染延迟）

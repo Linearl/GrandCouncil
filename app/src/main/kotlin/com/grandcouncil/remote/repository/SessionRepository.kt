@@ -157,6 +157,12 @@ class SessionRepository {
             runCatching { HttpClientFactory.createApi(profile).approve(body) }.map { }
         }
 
+    /** tl2497: ask 回答（POST /answer，rx question_answer.go 契约：body {id, answers:[{questionId, selected}]}) */
+    suspend fun answerAsk(profile: ConnectionProfile, body: JsonObject): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching { HttpClientFactory.createApi(profile).answer(body) }.map { }
+        }
+
     /** 取消当前回合 */
     suspend fun cancel(profile: ConnectionProfile): Result<Unit> =
         withContext(Dispatchers.IO) {

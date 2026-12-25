@@ -123,6 +123,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.grandcouncil.remote.agent.AgentAdapterFactory
 import com.grandcouncil.remote.agent.Feature
 import com.grandcouncil.remote.api.dto.ApprovalEventDto
+import com.grandcouncil.remote.api.dto.AskEventDto
 import com.grandcouncil.remote.connection.ConnectionProfile
 import com.grandcouncil.remote.ui.AppPreferences
 import com.grandcouncil.remote.ui.theme.DensityPreset
@@ -687,6 +688,18 @@ fun SessionDetailScreen(
                                     viewModel = viewModel,
                                     submitting = state.approvalSubmitting,
                                     retryable = state.approvalRetryable,
+                                )
+                            }
+                        }
+                        // tl2497: ask 待答卡片（agent 提问；超时/取消后 pendingAsk 清空，
+                        // 提问内容仍以消息形式保留在列表里不丢上下文）
+                        state.pendingAsk?.let { ask ->
+                            item(key = "ask-${ask.id}") {
+                                AskCard(
+                                    ask = ask,
+                                    viewModel = viewModel,
+                                    submitting = state.askSubmitting,
+                                    retryable = state.askRetryable,
                                 )
                             }
                         }
@@ -1800,6 +1813,100 @@ private fun ApprovalCard(approval: ApprovalEventDto, viewModel: SessionDetailVie
                     }
                     CompactApprovalButton("✓ 允许", MaterialTheme.colorScheme.primary, haptic = HapticFeedbackType.Confirm) {
                         viewModel.approve(approval, allow = true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * tl2497：ask 待答卡片（agent 结构化提问）。
+ * 每个问题一行（header+prompt+选项按钮），多选问题选项可切多选；
+ * 提交后整卡发送 answers（模式对齐 ApprovalCard：提交中保留原卡、失败可重试）。
+ * 超时/取消后 pendingAsk 清空，提问内容仍以消息形式保留在列表（C 兜底）。
+ */
+@Composable
+private fun AskCard(ask: AskEventDto, viewModel: SessionDetailViewModel, submitting: Boolean = false, retryable: Boolean = false) {
+    // 每题的已选选项（questionId → selected labels）
+    val selections = remember(ask.id) {
+        mutableStateOf(ask.questions.associate { it.id to mutableListOf<String>() })
+    }
+    Surface(
+        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+        shape = MaterialTheme.shapes.small,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("💬", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 6.dp))
+                Text(
+                    "agent 提问",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (ask.autoDecideWaitMs > 0) {
+                    Text(
+                        "限时 ${ask.autoDecideWaitMs / 1000}s",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            ask.questions.forEach { q ->
+                Column(Modifier.padding(top = 6.dp)) {
+                    if (q.header.isNotBlank()) {
+                        Text(q.header, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Text(q.prompt, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                    q.options.forEach { o ->
+                        val selected = selections.value[q.id]?.contains(o.label) == true
+                        CompactApprovalButton(
+                            label = if (selected) "● ${o.label}" else "○ ${o.label}",
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            haptic = HapticFeedbackType.Confirm,
+                        ) {
+                            // 单选=替换，多选=切换
+                            val list = selections.value[q.id] ?: mutableListOf()
+                            if (q.multi) {
+                                if (selected) list.remove(o.label) else list.add(o.label)
+                            } else {
+                                list.clear()
+                                list.add(o.label)
+                            }
+                            selections.value = selections.value.toMutableMap().apply { put(q.id, list) }
+                        }
+                    }
+                }
+            }
+            if (retryable) {
+                Text(
+                    "回答没有提交成功，请重试",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (submitting) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Text("提交中…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    val allAnswered = ask.questions.all { selections.value[it.id]?.isNotEmpty() == true }
+                    CompactApprovalButton(
+                        label = "提交回答",
+                        color = MaterialTheme.colorScheme.primary,
+                        haptic = HapticFeedbackType.Confirm,
+                    ) {
+                        viewModel.answerAsk(ask, selections.value.mapValues { it.value.toList() })
+                    }
+                    if (!allAnswered) {
+                        Text("有题目未选", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
