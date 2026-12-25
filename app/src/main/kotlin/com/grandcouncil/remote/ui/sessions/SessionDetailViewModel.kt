@@ -192,6 +192,37 @@ fun ConnectionProfile.isEffectivelyDifferentFrom(other: ConnectionProfile): Bool
 /** tl2340：配置已修改正在重连的提示文案（UI 与 VM 共用单一真相源） */
 const val CONFIG_RECONNECTING_NOTICE = "配置已修改，正在重新连接…"
 
+/**
+ * tl2477：思考档位切换结果——是否接受新档、失败提示文案。
+ *
+ * 背景（tl2477）：`setEffort` 原来只写本地 prefs，`effortCommand`（POST /submit 发
+ * `/effort <level>`）全仓零调用——服务端思考档位从未变化，切换是纯本地假象。
+ * 修复=档位必须送达 serve（回执 2xx 才算切换成功）；失败按 [setApprovalMode] 同款回滚：
+ * 保留原档 + 可见提示，不静默。
+ *
+ * 纯函数，JVM 可测（破坏即红：HTTP 失败/网络异常必须回滚 + 非空提示；成功必须接受且零提示）。
+ */
+internal fun effortSwitchOutcome(code: Int?, transportFailed: Boolean, detail: String? = null): EffortSwitchOutcome =
+    when {
+        transportFailed -> EffortSwitchOutcome(
+            accept = false,
+            notice = "思考档位切换失败，已恢复为原来的设置",
+        )
+        code == null || code >= 400 -> EffortSwitchOutcome(
+            accept = false,
+            notice = buildString {
+                append("思考档位切换失败，已恢复为原来的设置")
+                // lastEffortError（serve 拒绝时的响应体）可读子串随文案透出，便于定位
+                val tail = detail?.trim()?.take(120)
+                if (!tail.isNullOrEmpty()) append("：").append(tail)
+            },
+        )
+        else -> EffortSwitchOutcome(accept = true, notice = null)
+    }
+
+/** [effortSwitchOutcome] 的结果：accept=true 保留新档；false 回滚原档并展示 [notice] */
+internal data class EffortSwitchOutcome(val accept: Boolean, val notice: String?)
+
 class SessionDetailViewModel(
     private val session: RemoteSession?,
     private val repository: SessionRepository,
@@ -1360,10 +1391,38 @@ class SessionDetailViewModel(
         }
     }
 
-    /** 思考档位切换（§3.2，DataStore 持久化；发送时经 /effort 命令生效） */
+    /**
+     * 思考档位切换（§3.2）：档位**必须送达 serve**（POST /submit 发 `/effort <level>`，
+     * serve 已支持该斜杠命令）；本地 prefs 只是持久化缓存。
+     *
+     * tl2477 修复：原实现只写本地 prefs，`effortCommand` 全仓零调用——服务端思考档位
+     * 从未变化（切换是纯本地假象，用户 20261225 报障实锤）。现按 [setApprovalMode] 同款：
+     * 乐观更新 UI → effortCommand 回执 2xx 才保留新档并落 prefs；失败回滚原档 + 可见提示
+     * （不静默、不伪装成功），serve 拒绝时透出 [SessionRepository.lastEffortError] 可读子串。
+     */
     fun setEffort(level: String) {
-        viewModelScope.launch { prefs.setEffortLevel(level) }
-        _uiState.value = _uiState.value.copy(effortLevel = level, effortUnsupported = false)
+        val previous = _uiState.value.effortLevel
+        if (previous == level) return
+        _uiState.value = _uiState.value.copy(effortLevel = level, actionNotice = null)
+        viewModelScope.launch {
+            // effortCommand 契约：网络异常 → null；HTTP 拒绝 → 非 2xx 状态码 + lastEffortError
+            val code = runCatching { repository.effortCommand(profile, level) }.getOrNull()
+            val outcome = effortSwitchOutcome(
+                code = code,
+                // null = 网络异常/调用抛错（HTTP 拒绝走 code 分支，两者提示不同）
+                transportFailed = code == null,
+                detail = repository.lastEffortError,
+            )
+            if (outcome.accept) {
+                prefs.setEffortLevel(level)
+            } else {
+                // 仅当期间用户没有再切到别的档位时才回滚，避免覆盖更新的选择
+                if (_uiState.value.effortLevel == level) {
+                    _uiState.value = _uiState.value.copy(effortLevel = previous)
+                }
+                _uiState.value = _uiState.value.copy(actionNotice = outcome.notice)
+            }
+        }
     }
 
     /**
