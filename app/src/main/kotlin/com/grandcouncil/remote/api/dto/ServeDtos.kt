@@ -45,6 +45,8 @@ data class SessionEntryDto(
     val desktopLabel: String? = null,
     /** 桌面标签来源："manual"（用户手动改名）/"auto"（自动生成）；显示时 manual 优先 */
     val desktopLabelSource: String? = null,
+    /** tl2478：会话最后活动时间（epoch 毫秒；serve mtimeMilli），供会话列表显示三档时间 */
+    val mtimeMilli: Long = 0,
 )
 
 /** GET /projects 响应元素（serve.go projects.go projectEntry）：一个项目的全部会话 */

@@ -30,4 +30,6 @@ data class RemoteSession(
     val desktopLabel: String = "",
     /** 桌面标签来源："manual"/"auto"；显示时 manual 优先 */
     val desktopLabelSource: String = "",
+    /** tl2478：会话最后活动时间（epoch 毫秒；serve mtimeMilli），供会话列表显示三档时间 */
+    val mtimeMillis: Long = 0,
 )

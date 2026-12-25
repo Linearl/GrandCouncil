@@ -65,6 +65,8 @@ class ReasonixAdapter(
                 // 无 registry 条目时留空，UI 回退 title（与桌面 tab 显示一致）
                 desktopLabel = dto.desktopLabel ?: "",
                 desktopLabelSource = dto.desktopLabelSource ?: "",
+                // tl2478：会话最后活动时间（serve mtimeMilli），供列表三档时间显示
+                mtimeMillis = dto.mtimeMilli,
             )
         }
 

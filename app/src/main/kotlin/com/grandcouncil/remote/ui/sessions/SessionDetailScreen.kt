@@ -133,6 +133,7 @@ import com.grandcouncil.remote.model.Role
 import com.grandcouncil.remote.model.ToolCall
 import com.grandcouncil.remote.model.ToolCallStatus
 import com.grandcouncil.remote.ui.components.MessageContent
+import com.grandcouncil.remote.ui.components.messageTimestamp
 import com.grandcouncil.remote.ui.components.ProcessCard
 import com.grandcouncil.remote.ui.components.ProcessStepRow
 import com.grandcouncil.remote.ui.components.ReasoningProcessStep
@@ -1328,6 +1329,19 @@ private fun MessageItem(
                                     // 可展开的工具行（与过程段同一套步骤行）
                                     if (step is ToolProcessStep) ToolStepRow(step)
                                 },
+                            )
+                        }
+                        // tl2478：消息时间戳（三档分层，对齐桌面 messageTimestamp.ts）。
+                        // 数据源 RemoteMessage.timestamp 已下发；null/0 不渲染（不显示 1970）。
+                        messageTimestamp(message.timestamp)?.let { ts ->
+                            Text(
+                                ts,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isUser) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f)
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(top = 4.dp)
+                                    .align(if (isUser) Alignment.End else Alignment.Start),
                             )
                         }
                     }

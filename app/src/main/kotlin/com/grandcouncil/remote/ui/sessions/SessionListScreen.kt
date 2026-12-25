@@ -89,6 +89,7 @@ import com.grandcouncil.remote.connection.ConnectionStore
 // tl2372: HeldBy import 已删除（接管模式全面移除）
 import com.grandcouncil.remote.repository.SessionRepository
 import com.grandcouncil.remote.ui.AppPreferences
+import com.grandcouncil.remote.ui.components.sessionListTimestamp
 import com.grandcouncil.remote.ui.theme.DensityPreset
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1471,7 +1472,10 @@ private fun SessionItem(
                         Text(
                             buildString {
                                 if (showDevice) append("${item.profile.name} · ")
-                                relativeTime(session.id)?.let { append("$it · ") }
+                                // tl2478：最后消息时间（三档分层，对齐桌面 messageTimestamp.ts）；
+                                // null/0 不渲染；relativeTime（从会话名解析）作兜底
+                                sessionListTimestamp(session.mtimeMillis)?.let { append("$it · ") }
+                                    ?: relativeTime(session.id)?.let { append("$it · ") }
                                 append("${session.turns} 轮")
                                 if (session.isCurrent) append(" · 当前")
                                 if (act) append(" · 左滑查看操作")
