@@ -93,7 +93,14 @@ data class SessionListUiState(
     val loading: Boolean = false,
     /** 手动刷新转圈中（自动刷新静默，不置位） */
     val refreshing: Boolean = false,
+    /** 独占式错误页（历史用法：删除会话失败/更多会话失败等操作级错误，整屏显示） */
     val error: String? = null,
+    /**
+     * tl2476：刷新失败摘要（多配置中任一失败时的具体设备与原因）——**非独占横幅**呈现，
+     * 列表区恒渲染。与 [error] 分工：error 是操作级整屏错误（独占），本字段是刷新面的
+     * 并存提示（好配置数据仍可见，坏配置行内标红可单独重试）。
+     */
+    val renderLoadErrors: String? = null,
 
     // ---- tl2222 代理模式专属字段 ----
 
@@ -110,6 +117,10 @@ data class SessionListUiState(
     /** 代理模式：遥控开 tab 失败摘要（503 等） */
     val remoteOpenError: String? = null,
 ) {
+    /** tl2476：启用的连接配置（禁用的不参与刷新/设备下拉/新建会话——坏配置可临时禁用规避） */
+    val enabledProfiles: List<ConnectionProfile>
+        get() = profiles.filter { it.enabled }
+
     /** 全部聚合会话（含连接） */
     val aggregated: List<AggregatedSession>
         get() = sessionsByProfile.flatMap { (profileId, sessions) ->
@@ -476,7 +487,8 @@ class SessionListViewModel(
     }
 
     fun refresh(showSpinner: Boolean = false) {
-        val profiles = _uiState.value.profiles
+        // tl2476：只刷新启用的配置——禁用的配置不再参与请求（避免坏配置反复失败挡住好配置）
+        val profiles = _uiState.value.profiles.filter { it.enabled }
         if (profiles.isEmpty()) {
             _uiState.value = _uiState.value.copy(loading = false, refreshing = false)
             return
@@ -539,8 +551,11 @@ class SessionListViewModel(
                     }
                 }
                 if (failures.isNotEmpty()) {
-                    // 多设备也提示具体哪台失败，避免项目列表静默空白
-                    _uiState.value = _uiState.value.copy(error = failures.joinToString("；"))
+                    // tl2476：失败摘要进**非独占**字段 renderLoadErrors（横幅呈现），
+                    // 列表区恒渲染——不再独占整个列表区（旧 error 分支导致好配置数据被挡死）
+                    _uiState.value = _uiState.value.copy(renderLoadErrors = failures.joinToString("；"))
+                } else {
+                    _uiState.value = _uiState.value.copy(renderLoadErrors = null)
                 }
                 _uiState.value = _uiState.value.copy(loading = false, refreshing = false)
             }

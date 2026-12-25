@@ -54,6 +54,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -125,7 +126,7 @@ fun SessionDrawerContent(
     Column(Modifier.fillMaxSize()) {
         // 顶部：设备选择器 + 新建会话
         DeviceSelector(
-            profiles = state.profiles,
+            profiles = state.enabledProfiles,
             selectedId = state.deviceFilter,
             onlineIds = state.serveInfoByProfile.keys,
             expanded = deviceMenuOpen,
@@ -200,6 +201,33 @@ fun SessionDrawerContent(
         )
 
         // 会话列表（占满剩余空间）
+        // tl2476：刷新失败摘要横幅（非独占）——坏配置的失败原因 + 重试入口，
+        // 好配置的项目树仍渲染在下方（验收 A1）。旧形态 error 独占列表区导致
+        // 好配置数据永不可见 + 重试死循环（任务书 §1-P1）。
+        state.renderLoadErrors?.let { errs ->
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        "⚠ $errs",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { viewModel.refresh() }) {
+                        Text("重试", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 state.profiles.isEmpty() -> Column(
@@ -257,7 +285,7 @@ fun SessionDrawerContent(
                         // 项目树来自 /manifest，与是否已有会话无关——三层列表必须始终渲染，
                         // 否则"暂无会话"占位会把懒加载入口挡死（0 会话的新网关场景）。
                         DeviceProjectList(
-                            profiles = state.profiles,
+                            profiles = state.enabledProfiles,
                             state = state,
                             density = state.density,
                             onlineIds = state.serveInfoByProfile.keys,

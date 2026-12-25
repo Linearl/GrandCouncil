@@ -183,6 +183,21 @@ class ConnectionViewModel(
         }
     }
 
+    /**
+     * tl2476：启用/禁用连接配置（用户点名缺口）。
+     * 禁用后配置行灰显标注「已禁用」，不参与刷新/新建会话/设备下拉——
+     * 坏配置可临时禁用规避（否则任一配置失败即聚合 error 挡死好配置数据）。
+     */
+    fun toggleEnabled(profile: ConnectionProfile) {
+        viewModelScope.launch {
+            connectionStore.save(
+                _uiState.value.profiles.map {
+                    if (it.id == profile.id) it.copy(enabled = !it.enabled) else it
+                },
+            )
+        }
+    }
+
     /** 连接诊断（网络可达 → 认证 → 协议握手 → 能力探测），逐层回传结果 */
     fun testProfile(profile: ConnectionProfile) {
         if (profile.id in _uiState.value.testingIds) return

@@ -209,6 +209,7 @@ private fun ConnectionContent(
                         onTest = { viewModel.testProfile(profile) },
                         onEdit = { viewModel.openEditor(profile) },
                         onDelete = { viewModel.deleteProfile(profile) },
+                        onToggleEnabled = { viewModel.toggleEnabled(profile) },
                     )
                 }
             }
@@ -220,6 +221,7 @@ private fun ConnectionContent(
 private fun ProfileItem(
     profile: ConnectionProfile,
     testing: Boolean,
+    onToggleEnabled: () -> Unit = {},
     results: List<ConnectionTester.TestResult>,
     onTest: () -> Unit,
     onEdit: () -> Unit,
@@ -230,6 +232,12 @@ private fun ProfileItem(
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
         Column(Modifier.padding(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                // tl2476：启用/禁用开关（坏配置可临时禁用规避）+ 禁用态灰显标注
+                Switch(
+                    checked = profile.enabled,
+                    onCheckedChange = { onToggleEnabled() },
+                    modifier = Modifier.padding(end = 8.dp),
+                )
                 Column(Modifier.weight(1f)) {
                     // 名称空值回退：向导保存的连接 name=baseUrl，编辑器允许留空——
                     // 留空时标题是一行空白；名称就是地址时副标题不再把地址重复一遍
@@ -238,9 +246,15 @@ private fun ProfileItem(
                     Text(
                         displayName.ifBlank { stringResource(R.string.connections_unnamed) },
                         style = MaterialTheme.typography.titleMedium,
+                        color = if (profile.enabled) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                     Text(
                         buildString {
+                            if (!profile.enabled) append("已禁用 · ")
                             append(profile.agentType.label)
                             append(" · ")
                             append(profile.type?.label ?: stringResource(R.string.connections_custom_address))
@@ -250,10 +264,14 @@ private fun ProfileItem(
                             }
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (profile.enabled) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.outline
+                        },
                     )
                 }
-                IconButton(onClick = onTest, enabled = !testing) {
+                IconButton(onClick = onTest, enabled = !testing && profile.enabled) {
                     if (testing) {
                         CircularProgressIndicator(Modifier.padding(4.dp))
                     } else {

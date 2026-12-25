@@ -29,6 +29,13 @@ data class ConnectionProfile(
     val timeoutMs: Long = 20_000L,
     // TODO(M2)：自签名 TLS 开关——需自定义 TrustManager（穿透域名证书可选）
     val allowSelfSignedTls: Boolean = false,
+    /**
+     * tl2476：配置启用/禁用开关（用户 20261225 点名缺口）。
+     * 禁用的配置不参与刷新/新建会话/设备下拉，配置行灰显标注「已禁用」——
+     * 坏配置可临时禁用规避（否则任一配置失败即聚合 error，好配置的数据被渲染挡死）。
+     * 缺省 true：DataStore 旧数据无此键时序列化取默认值，行为与升级前一致（验收 A4）。
+     */
+    val enabled: Boolean = true,
     // tl2372: desktopProxyMode 已移除（恒代理，全面代理化——旧配置中的该字段被 kotlinx.serialization 忽略）
 ) {
     /** 规范化 baseUrl：补 scheme、确保以斜杠结尾（Retrofit 要求）。
