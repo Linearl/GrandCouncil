@@ -118,6 +118,8 @@ fun SessionDrawerContent(
     var newSessionDialogOpen by remember { mutableStateOf(false) }
     // 20261220 新增：会话列表视图模式（TIME=时间视图，PROJECT=项目组织视图）
     var viewMode by remember { mutableStateOf(ViewMode.TIME) }
+    // tl2484: 使用指南对话框
+    var showGuide by remember { mutableStateOf(false) }
 
     // 打开抽屉/进入页面时刷新一次；刷新改为手动触发（按钮），不再自动定时刷新消耗资源
     LaunchedEffect(Unit) {
@@ -306,11 +308,14 @@ fun SessionDrawerContent(
             }
         }
 
-        // 底部：配置 入口（向导按钮已删——配置页承载连接的添加/编辑/测试全流程）
+        // 底部：配置 + 使用指南 入口（向导按钮已删——配置页承载连接的添加/编辑/测试全流程）
         HorizontalDivider()
         Row(Modifier.fillMaxWidth().padding(8.dp)) {
             TextButton(onClick = onOpenConfig, modifier = Modifier.weight(1f)) {
                 Text("⚙ 配置")
+            }
+            TextButton(onClick = { showGuide = true }, modifier = Modifier.weight(1f)) {
+                Text("📖 使用指南")
             }
         }
     }
@@ -326,6 +331,11 @@ fun SessionDrawerContent(
             onOpened = onSelectSession,
             onDraft = onNewSessionCreated,
         )
+    }
+
+    // tl2484: 使用指南对话框
+    if (showGuide) {
+        UsageGuideDialog(onDismiss = { showGuide = false })
     }
 }
 
@@ -1509,5 +1519,52 @@ class SessionListViewModelFactory(private val appContext: android.content.Contex
             AppPreferences(appContext),
             appContext,
         ) as T
+    }
+}
+
+/** tl2484: 使用指南对话框 */
+@Composable
+private fun UsageGuideDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("使用指南") },
+        text = {
+            Column {
+                // 连接方式以桌面版操作路径为主（GC 的目标用户装的是 Reasonix 桌面版）；
+                // 命令行只作为「没有桌面版时」的进阶方式放在后面。
+                // 第 1 步的前提：桌面版的「本地服务」是实验室里默认关闭的开关，
+                // 关着时「集成与连接」下没有这个入口——新用户会在这里卡住，所以写进指南。
+                GuideStep("1", "电脑上打开 Reasonix 桌面版 → 设置 → 实验室，在「资源治理」里把「本地服务」打开（已打开可跳过）。")
+                GuideStep("2", "再到 设置 → 集成与连接 → 本地服务，开启「启用远程网关」。")
+                GuideStep("3", "在同一页面点「复制连接」，得到一串地址和令牌。")
+                GuideStep("4", "手机上点「添加连接」，把地址和令牌填进去（也可以扫码，或点「剪贴板」自动填入）。")
+                GuideStep("5", "测试通过后保存，会话栏里就会出现这台电脑上的项目。点项目展开会话，点会话进入。")
+                GuideStep("6", "会话如果正在电脑上使用，手机上先只能查看。点「获取所有权」后，还需要在电脑上弹出的提示里点「允许」（30 秒内），之后就可以在手机上输入。")
+                GuideStep("7", "在会话栏里向左滑动可以删除会话。")
+                Text(
+                    "没有装桌面版？也可以在电脑上用命令行启动服务：\nreasonix serve --addr 0.0.0.0:18789 --auth token",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("知道了") }
+        },
+    )
+}
+
+/** 使用指南里的一步：序号 + 说明 */
+@Composable
+private fun GuideStep(index: String, text: String) {
+    Row(Modifier.padding(vertical = 4.dp)) {
+        Text(
+            "$index.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(end = 8.dp),
+        )
+        Text(text, style = MaterialTheme.typography.bodySmall)
     }
 }

@@ -121,14 +121,14 @@ fun MainScreen(
             } else null
                 // 兜底：根级列表（旧配置/无 projectId）
                 ?: repo.listSessions(profile).getOrNull()?.firstOrNull { it.id == lastSessionId }
-                // 再兜底：任一会话（原行为）
-                ?: repo.listSessions(profile).getOrNull()?.firstOrNull()
+                // tl2484: 不再兜底取第一个会话，避免随机恢复错误的会话
             if (target != null) {
                 selectedSession = AggregatedSession(target, profile, lastProjectId)
                 section = MainSection.CHAT
                 // tl2371：自动展开侧栏（恢复后让用户看到会话列表上下文）
                 scope.launch { drawerState.open() }
             }
+            // tl2484: 如果 target 为 null，不兜底取第一个会话，显示空态让用户主动选择
         }
     }
 
@@ -262,8 +262,8 @@ fun MainScreen(
                                             agent = AgentType.MIMO_CODE,
                                             path = tabEntry.sessionPath ?: "",
                                         )
-                                        selectedSession = AggregatedSession(newSession, latest)
-                                        rememberPosition(latest, newSession.id)
+                                        selectedSession = AggregatedSession(newSession, latest, tabEntry.projectId)
+                                        rememberPosition(latest, newSession.id, tabEntry.projectId)
                                     }
                                 }
                             },
@@ -276,8 +276,8 @@ fun MainScreen(
                                             ConnectionStore(appContext).profiles.first()
                                                 .firstOrNull { it.id == selected.profile.id }
                                         }.getOrNull() ?: selected.profile
-                                        selectedSession = AggregatedSession(created, latest)
-                                        rememberPosition(latest, created.id)
+                                        selectedSession = AggregatedSession(created, latest, selected?.projectId)
+                                        rememberPosition(latest, created.id, selected?.projectId)
                                     }
                                 }
                             },
@@ -369,12 +369,16 @@ fun MainScreen(
                             selectedSession = AggregatedSession(session, profile, tab.projectId)
                             draftProfile = null
                             section = MainSection.CHAT
+                            // tl2484: 保存 projectId 以便启动恢复
                             rememberPosition(profile, session.id, tab.projectId)
                         } else {
                             selectedSession = null
                             draftProfile = profile
                             section = MainSection.CHAT
-                            rememberPosition(profile, null)
+                            // tl2484: 草稿路径只更新 profileId，不清除 sessionId/projectId
+                            scope.launch {
+                                prefs.setLastPosition(profile.id, prefs.lastSessionId.firstOrNull(), prefs.lastProjectId.firstOrNull())
+                            }
                         }
                         scope.launch { drawerState.close() }
                     },
@@ -416,7 +420,6 @@ private fun ChatEmptyHint(
                 )
                 Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = onOpenDrawer) { Text("☰ 打开会话栏") }
-                    OutlinedButton(onClick = { showGuide = true }) { Text("📖 使用指南") }
                 }
             } else {
                 Text(
@@ -427,7 +430,6 @@ private fun ChatEmptyHint(
                 )
                 Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = onAddConnection) { Text("➕ 添加连接") }
-                    OutlinedButton(onClick = { showGuide = true }) { Text("📖 使用指南") }
                 }
             }
         }
