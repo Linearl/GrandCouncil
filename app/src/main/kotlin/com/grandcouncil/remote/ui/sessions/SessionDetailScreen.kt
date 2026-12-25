@@ -185,6 +185,8 @@ fun SessionDetailScreen(
     var effortSheetOpen by remember { mutableStateOf(false) }
     // 用户输入预览模式（右上角 📋，对标 rikkahub Chat Options）
     var previewMode by remember { mutableStateOf(false) }
+    // tl2475 Q6：待办列表底部弹层
+    var todosSheetOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // 密度联动（问题二：紧凑模式下工具区更紧凑）
@@ -307,6 +309,10 @@ fun SessionDetailScreen(
         modifier = modifier,
         snackbarHost = { SnackbarHost(actionNoticeHost) },
         topBar = { null }, // tl2335：合并双顶栏——标题与设备/项目信息由 MainScreen 主顶栏承载
+        // tl2475 Q5：内层 Scaffold 关掉 contentWindowInsets——外层 MainScreen Scaffold 的 topBar
+        // 已吃掉状态栏/systemBars 顶内边距，内层再默认叠一层 systemBars 顶 inset = 标题与工具行之间
+        // 多出一块空白（用户报障「标题中间有一块空出来的区域」）。置零即干掉该空白。
+        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
         bottomBar = {
             Column {
                 // T7 上下文用量条（used/window token，进度条 + 颜色随占比）
@@ -456,6 +462,16 @@ fun SessionDetailScreen(
                         onDismiss = { effortSheetOpen = false },
                     )
                 }
+                // tl2475 Q6：待办列表底部弹层（只读查看）
+                if (todosSheetOpen) {
+                    TodosSheet(
+                        todos = state.todos,
+                        loading = state.todosLoading,
+                        error = state.todosError,
+                        onRetry = { viewModel.loadTodos() },
+                        onDismiss = { todosSheetOpen = false },
+                    )
+                }
             }
         },
     ) { padding ->
@@ -518,6 +534,13 @@ fun SessionDetailScreen(
                             contentDescription = if (previewMode) "退出预览" else "查看用户输入",
                         )
                     }
+                }
+                // tl2475 Q6：待办列表入口（⋮ 菜单项之外的工具栏键，只读查看）
+                IconButton(onClick = {
+                    todosSheetOpen = true
+                    viewModel.loadTodos()
+                }) {
+                    Text("☑", style = MaterialTheme.typography.bodyMedium)
                 }
                 val canExport = profile.let { p ->
                     runCatching { AgentAdapterFactory.create(p).supports(Feature.EXPORT) }.getOrDefault(false)
@@ -2022,6 +2045,101 @@ private fun EffortSheet(
 }
 
 // ========== 用户输入预览（右上角 📋，对标 rikkahub Chat Options） ==========
+
+/**
+ * tl2475 Q6：待办列表底部弹层（只读查看，不做勾选编辑——N1 non-goal）。
+ * 空态「当前对话暂无待办」；404/501（网关未升级/旧电脑端）→ 「版本不支持」降级文案（A5）。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TodosSheet(
+    todos: List<com.grandcouncil.remote.api.dto.TodoItemDto>?,
+    loading: Boolean,
+    error: String?,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+            Text(
+                "待办列表",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(12.dp))
+            when {
+                loading -> {
+                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+                error != null -> {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(error, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                        TextButton(onClick = onRetry) { Text("重试") }
+                    }
+                }
+                todos.isNullOrEmpty() -> {
+                    Text(
+                        "当前对话暂无待办",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(24.dp),
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                else -> {
+                    // 按 status 分组；level 缩进（1 起）
+                    val statusLabel = mapOf(
+                        "pending" to "待办",
+                        "in_progress" to "进行中",
+                        "completed" to "已完成",
+                    )
+                    listOf("in_progress", "pending", "completed").forEach { status ->
+                        val group = todos.filter { it.status == status }
+                        if (group.isNotEmpty()) {
+                            Text(
+                                statusLabel[status] ?: status,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                            )
+                            group.forEach { todo ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp * (todo.level.coerceAtLeast(1) - 1), top = 2.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Text(
+                                        if (status == "completed") "✓ " else if (status == "in_progress") "▶ " else "○ ",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        if (status == "in_progress" && !todo.activeForm.isNullOrBlank()) {
+                                            todo.activeForm
+                                        } else {
+                                            todo.content
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (status == "completed") {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
 
 /** 用户输入预览：搜索框 + 全部用户消息（截断）；点击跳转到正文对应分组并退出预览 */
 @Composable

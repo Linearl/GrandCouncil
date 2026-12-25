@@ -11,6 +11,7 @@ import com.grandcouncil.remote.api.dto.CapabilitiesDto
 import com.grandcouncil.remote.api.dto.ModelEntryDto
 import com.grandcouncil.remote.api.dto.ProjectEntryDto
 import com.grandcouncil.remote.api.dto.StatusDto
+import com.grandcouncil.remote.api.dto.TodoItemDto
 import com.grandcouncil.remote.connection.ConnectionProfile
 import com.grandcouncil.remote.model.RemoteMessage
 import com.grandcouncil.remote.model.RemoteSession
@@ -230,6 +231,20 @@ class SessionRepository {
         withContext(Dispatchers.IO) {
             runCatching {
                 HttpClientFactory.createApi(profile).capabilities()
+            }
+        }
+
+    /**
+     * tl2475 Q6：GET /p/{projectId}/todos — 当前对话待办列表（只读）。
+     * 与 models 同款：代理模式 baseUrl 是根，需带 projectId 拼 /p/<id>/ 前缀（tl2374）。
+     * 404/501（网关未升级/旧电脑端无此端点）→ Result 失败，UI 走「版本不支持」降级文案。
+     */
+    suspend fun todos(profile: ConnectionProfile, projectId: String? = null): Result<List<TodoItemDto>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val pid = projectId?.takeIf { it.isNotBlank() }
+                    ?: profile.projectId?.takeIf { it.isNotBlank() } ?: "global"
+                HttpClientFactory.createApi(profile.copy(projectId = pid, timeoutMs = 45_000L)).todos()
             }
         }
 

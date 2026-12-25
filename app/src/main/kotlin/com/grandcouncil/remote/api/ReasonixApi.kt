@@ -10,6 +10,7 @@ import com.grandcouncil.remote.api.dto.ModelEntryDto
 import com.grandcouncil.remote.api.dto.ModelsResponseDto
 import com.grandcouncil.remote.api.dto.SessionEntryDto
 import com.grandcouncil.remote.api.dto.StatusDto
+import com.grandcouncil.remote.api.dto.TodoItemDto
 import com.grandcouncil.remote.api.dto.TabListEntryDto
 import com.grandcouncil.remote.api.dto.InboxReceiptDto
 import kotlinx.serialization.json.JsonObject
@@ -133,6 +134,14 @@ interface ReasonixApi {
 
     // ---- 历史操作（M3：rewind/fork/compact/summarize/checkpoints/branches） ----
     // ---- Goal/Todo（M3：goal/todos） ----
+
+    /**
+     * tl2475 Q6：GET /todos — 当前对话待办列表（只读查看）。
+     * serve.go:711 handler 返回 content/status/activeForm/level。
+     * 网关 `/p/<id>/todos` 转发由 tl2474 提供；404/501（网关未升级/旧电脑端）→ UI 走「版本不支持」降级文案。
+     */
+    @GET("todos")
+    suspend fun todos(): List<TodoItemDto>
 
     // ---- 系统 ----
 

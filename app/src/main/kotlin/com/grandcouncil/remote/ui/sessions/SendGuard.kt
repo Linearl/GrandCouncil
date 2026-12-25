@@ -79,6 +79,54 @@ fun projectStartFailureText(rawError: String?): String =
         "这个项目在电脑上没有启动起来。稍后再点开试一次；如果一直这样，请在电脑上的 Reasonix 里打开这个项目"
     }
 
+// tl2475 Q1：图片上传失败文案（纯函数）——501/网关未升级给中文下一步，不裸抛 HTTP 码
+private val HTTP_501 = Regex("501|Not Implemented", RegexOption.IGNORE_CASE)
+
+/**
+ * tl2475 Q1：图片上传失败的可读文案（纯函数，JVM 可测）。
+ *
+ * 旧形态 toast「图片上传失败: HTTP 501 Not Implemented」裸码——用户看不懂。
+ * 501 = 网关对 `/p/<id>/attachments` 未注册转发（旧电脑端），给「升级电脑端」下一步；
+ * 其余网络类错误保留「网络错误」提示。不透出裸 HTTP 码与英文异常串。
+ */
+fun attachmentFailureText(rawError: String?): String =
+    if (HTTP_501.containsMatchIn(rawError.orEmpty())) {
+        "电脑端网关暂不支持传图，请升级电脑端 reasonix 后再试"
+    } else {
+        "图片上传失败：网络错误，请检查连接后重试"
+    }
+
+// tl2475 Q2：断流文案（纯函数）——OkHttp 裸英文串换中文下一步
+private val STREAM_DROP = Regex("unexpected end of stream|stream was reset|connection reset|closed", RegexOption.IGNORE_CASE)
+
+/**
+ * tl2475 Q2：SSE 断流的可读文案（纯函数，JVM 可测）。
+ *
+ * 旧形态透出 OkHttp `unexpected end of stream on http://…` 裸英文串。改为中文可读提示
+ * + 保留「重试」语义（断流后 GC 已有 15s 重连循环，此处只做用户面文案，不改重连逻辑）。
+ */
+fun streamDropText(rawError: String?): String =
+    if (STREAM_DROP.containsMatchIn(rawError.orEmpty()) || rawError.isNullOrBlank()) {
+        "与电脑的连接中断了，正在自动重连。若长时间无响应，请检查电脑上的 Reasonix 是否在运行、网络是否连通"
+    } else {
+        "与电脑的连接中断了：$rawError"
+    }
+
+// tl2475 Q6：待办降级文案（纯函数）——404/501 走「版本不支持」
+private val TODOS_UNSUPPORTED = Regex("404|501|Not Implemented", RegexOption.IGNORE_CASE)
+
+/**
+ * tl2475 Q6：待办列表加载失败文案（纯函数，JVM 可测）。
+ * 404/501（网关未升级/旧电脑端无 /todos 端点）→ 「版本不支持」降级（A5 破坏即红）；
+ * 其余错误保留可读信息。
+ */
+fun todosLoadErrorText(rawError: String?): String =
+    if (TODOS_UNSUPPORTED.containsMatchIn(rawError.orEmpty())) {
+        "电脑端版本不支持查看待办，请升级电脑端 reasonix"
+    } else {
+        "待办列表加载失败：${rawError?.ifBlank { "网络错误" } ?: "网络错误"}"
+    }
+
 /** [sendOutcome] 的结果：新的界面状态 + 请求是否被服务端接受 */
 class SendOutcome(val state: SessionDetailUiState, val accepted: Boolean)
 

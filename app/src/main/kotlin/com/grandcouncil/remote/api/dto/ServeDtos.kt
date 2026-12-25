@@ -219,6 +219,18 @@ data class ChildSessionDto(
     val source: String = "",
 )
 
+/**
+ * tl2475 Q6：GET /todos 响应元素（serve.go todos handler：content/status/activeForm/level）。
+ * status 值域：pending|in_progress|completed；level 为缩进层级（1 起）。
+ */
+@Serializable
+data class TodoItemDto(
+    val content: String = "",
+    val status: String = "",
+    val activeForm: String? = null,
+    val level: Int = 0,
+)
+
 // ---- 桌面代理模式（tl2222：/tabs 系列 DTO）----
 
 /**

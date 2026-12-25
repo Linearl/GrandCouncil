@@ -122,6 +122,14 @@ data class SessionDetailUiState(
     /** tl2334：审批请求失败后允许重试（原卡保留 + retryable=true） */
     val approvalRetryable: Boolean = false,
 
+    // ---- tl2475 Q6：待办列表（只读查看） ----
+    /** 待办列表数据（GET /todos）；null=未加载 */
+    val todos: List<com.grandcouncil.remote.api.dto.TodoItemDto>? = null,
+    /** 待办加载中 */
+    val todosLoading: Boolean = false,
+    /** 待办加载失败提示（含「版本不支持」降级文案）；null=无错误 */
+    val todosError: String? = null,
+
     // ---- tl2222 代理模式专属字段 ----
 
     // tl2372: desktopProxyMode 已移除（恒代理，不再需要区分模式）
@@ -730,6 +738,33 @@ class SessionDetailViewModel(
         }
     }
 
+    /**
+     * tl2475 Q6：加载当前对话待办列表（GET /todos，只读）。
+     * 404/501（网关未升级/旧电脑端）→ 走「版本不支持」降级文案（A5 破坏即红）。
+     */
+    fun loadTodos() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(todosLoading = true, todosError = null)
+            val projectId = profile.projectId?.takeIf { it.isNotBlank() } ?: "global"
+            repository.todos(profile, projectId).fold(
+                onSuccess = { list ->
+                    _uiState.value = _uiState.value.copy(
+                        todos = list,
+                        todosLoading = false,
+                        todosError = if (list.isEmpty()) null else null,
+                    )
+                },
+                onFailure = { e ->
+                    _uiState.value = _uiState.value.copy(
+                        todosLoading = false,
+                        todos = null,
+                        todosError = todosLoadErrorText(e.message),
+                    )
+                },
+            )
+        }
+    }
+
     /** tl2353: 切换模型（真正切换 switchModel + 本地持久化） */
     fun selectModel(modelId: String) {
         val previous = _uiState.value.currentModel
@@ -1262,7 +1297,8 @@ class SessionDetailViewModel(
                 onFailure = { e ->
                     _uiState.value = _uiState.value.copy(
                         attachmentUploading = false,
-                        attachmentError = "图片上传失败：${e.message ?: "网络错误"}",
+                        // tl2475 Q1：501/网关未升级给中文下一步，不裸抛 HTTP 码
+                        attachmentError = attachmentFailureText(e.message),
                     )
                     syncDraftAttachment()
                 },
