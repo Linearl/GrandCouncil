@@ -1,3 +1,7 @@
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -88,6 +92,28 @@ android {
 
     buildFeatures {
         compose = true
+        // tl2479：BuildConfig.BUILD_STAMP 注入构建日期+commit（关于区显示构建戳辨识装机新旧）
+        buildConfig = true
+    }
+}
+
+// tl2479：构建戳=「yyyyMMdd-<git short sha>」注入 BuildConfig.BUILD_STAMP。
+// fork 纪律「版本号不自增」→ versionName 恒 0.1.13，装机新旧靠构建戳辨识。
+// 取不到 git（无仓库/无 git 环境）降级 "unknown"——不崩、不阻断构建（验收 A2）。
+val buildStamp: String = runCatching {
+    val sha = providers.exec {
+        commandLine("git", "rev-parse", "--short", "HEAD")
+    }.standardOutput.asText.get().trim()
+    val date = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+    if (sha.isEmpty()) "unknown" else "$date-$sha"
+}.getOrDefault("unknown")
+
+androidComponents {
+    onVariants { variant ->
+        variant.buildConfigFields?.put(
+            "BUILD_STAMP",
+            com.android.build.api.variant.BuildConfigField("String", "\"$buildStamp\"", "tl2479 build stamp"),
+        )
     }
 }
 

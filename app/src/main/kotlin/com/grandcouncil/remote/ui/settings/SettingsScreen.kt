@@ -328,16 +328,33 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             SectionTitle("关于")
-            // 版本号取自安装包（versionName），不再手写；许可证与仓库 LICENSE / NOTICE 一致
+            // 版本号取自安装包（versionName），不再手写；许可证与仓库 LICENSE / NOTICE 一致。
+            // tl2479：fork 纪律版本号不自增 → versionName 恒 0.1.13，装机新旧靠构建戳辨识
+            //（BuildConfig.BUILD_STAMP=「yyyyMMdd-<git short sha>」，无 git 环境构建时为 "unknown"）。
             val appVersion = remember(context) { appVersionName(context) }
             Text(
-                "GrandCouncil v$appVersion · AGPL-3.0",
+                aboutLine(appVersion),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             )
         }
     }
+}
+
+/**
+ * tl2479：关于区文案（纯函数，JVM 可测）。
+ *
+ * `GrandCouncil v<versionName> · <构建戳> · AGPL-3.0`；构建戳来自 [buildStamp]（构建期注入
+ * 的 BuildConfig.BUILD_STAMP）。versionName 读取失败（[appVersionName] 返回空串）时保持
+ * 「v」不崩（A4 既有不回归）；构建戳缺失/降级 "unknown" 时仍显示该段（A2 可辨识性）。
+ */
+internal fun aboutLine(
+    versionName: String,
+    buildStamp: String = runCatching { com.grandcouncil.remote.BuildConfig.BUILD_STAMP }.getOrDefault(""),
+): String {
+    val stamp = buildStamp.trim().ifEmpty { "unknown" }
+    return "GrandCouncil v$versionName · $stamp · AGPL-3.0"
 }
 
 /** 读取安装包里的 versionName（build.gradle.kts 的 versionName）；读取失败返回空串，界面显示为 v */
